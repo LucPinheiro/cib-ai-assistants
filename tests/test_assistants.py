@@ -269,7 +269,8 @@ def test_a11_consola_web(client: TestClient):
     r = client.get("/")
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
-    for texto in ("Ver / Copiar System Prompt", "Cargar Ejemplo Real CIB", "/api/v1/ejecutar", "Historial (", "Limpiar historial", "localStorage"):
+    for texto in ("Ver / Copiar System Prompt", "Cargar Ejemplo Real CIB", "/api/v1/ejecutar", "Historial (", "Limpiar historial", "localStorage",
+                  "Buscar en el historial...", "No hay consultas que coincidan con el filtro"):
         assert texto in r.text
 
 

@@ -7,7 +7,7 @@
 | Campo | Valor |
 |---|---|
 | Servicio | `cib-ai-assistants` |
-| Versión de la spec | `1.1.0` |
+| Versión de la spec | `1.2.0` |
 | Versión de la API | `1.1.0` (`app/__init__.py`) |
 | Ámbito | Prueba de Concepto (no productivo). Proyecto personal, no afiliado a ninguna entidad financiera ni basado en información interna. Todos los documentos de ejemplo son **ficticios**. |
 | Stack | Python 3.11, FastAPI, Pydantic v2, Uvicorn, HTTPX, pytest · Ollama (`llama3.2:3b`) · Tailwind CSS (CDN) |
@@ -16,6 +16,7 @@
 ### Historial de cambios
 | Versión | Cambio |
 |---|---|
+| 1.2.0 | **Búsqueda y filtros del historial** (§5.1.1): texto libre, chips por asistente y por modo, contador `k de N` y mensaje sin coincidencias. Se quitan del panel de resultado las insignias de modo (`modo: ollama`) y de modelo (`llama3.2:3b`). Solo interfaz: la API no cambia (`1.1.0`). |
 | 1.1.0 | **Historial de consultas** en la consola (§5.1), guardado solo en el `localStorage` del navegador (máx. 20). La respuesta de `/api/v1/ejecutar` añade `entrada_redactada` (§4.1) para que el historial guarde el documento **ya sin PII**. Se retira de la cabecera de la consola el texto de plataformas y modo. API `1.1.0`. |
 | 1.0.0 | Versión inicial: 4 asistentes con prompts versionados en Markdown, API FastAPI, modo dual `ollama` / `mock`, redacción de PII previa al modelo y consola web en el puerto 8002. |
 
@@ -247,8 +248,9 @@ Interfaz corporativa propia (Tailwind vía CDN, paleta azul marino `#0B1F3A`, az
   los *conversation starters*, con indicaciones para Gemini Gems y Custom GPTs.
 - **«Cargar Ejemplo Real CIB»:** rellena el área de texto con el ejemplo del asistente activo.
 - **«Ejecutar asistente»:** llama a `/api/v1/ejecutar` y muestra el resultado en **Markdown
-  renderizado y saneado** (marked + DOMPurify), con insignias de modo (`ollama` / `mock`), fallback,
-  PII redactada y duración.
+  renderizado y saneado** (marked + DOMPurify), con la PII redactada, la duración y, si hubo
+  fallback, el aviso. El panel de resultado **no muestra** el modo ni el modelo (`llama3.2:3b`); siguen
+  disponibles en la API (`modo`, `modelo`) y en el historial.
 - La UI no aplica reglas de negocio ni de redacción: todo lo hace la API.
 
 ### 5.1 Historial de consultas
@@ -276,6 +278,21 @@ Permite revisar ejecuciones anteriores sin perderlas al cambiar de asistente.
 - **«Limpiar historial»:** botón discreto que, tras confirmación, borra la clave de `localStorage`.
 - Entradas corruptas o con un `assistant_id` que ya no existe se ignoran al cargar.
 
+#### 5.1.1 Búsqueda y filtros del historial
+
+Encima de la lista, visibles solo si hay historial. Filtran **en tiempo real y en el navegador**
+(sin llamadas a la API) y se combinan entre sí con **Y**.
+
+- **Búsqueda de texto:** input con placeholder `Buscar en el historial...` y botón `×` para
+  vaciarlo (también con `Esc`). Busca en la entrada (redactada), la respuesta generada y el nombre
+  del asistente, sin distinguir mayúsculas ni tildes. Varias palabras → deben aparecer todas.
+- **Chips de asistente:** `Todos`, `Term Sheets`, `Comité`, `RFPs`, `Spec-First` (uno activo).
+- **Chips de modo:** `Todos`, `ollama`, `mock` (uno activo; el modo es el que generó la respuesta).
+- **Contador:** `Historial (N)` sin filtros activos; `Historial (k de N)` con algún filtro.
+- **Sin coincidencias:** mensaje `No hay consultas que coincidan con el filtro` y la lista vacía.
+- Los filtros no se guardan: al recargar la página vuelven a `Todos` y búsqueda vacía. Una consulta
+  nueva se añade al historial aunque no cumpla el filtro activo (el contador lo refleja).
+
 ---
 
 ## 6. Trazabilidad de tests (`tests/test_assistants.py`)
@@ -299,7 +316,7 @@ Permite revisar ejecuciones anteriores sin perderlas al cambiar de asistente.
 | A8 | La PII se redacta antes del motor y se informa en `pii_redactada` | `test_a8_pii_redactada_en_api` |
 | A9 | `ollama` caído → 200 en `mock` con `fallback=true` | `test_a9_fallback_si_ollama_no_responde` |
 | A10 | `ollama` disponible → usa la respuesta del modelo con el System Prompt correcto | `test_a10_modo_ollama_con_transporte_simulado` |
-| A11 | `GET /` sirve la consola (incluye el panel «Historial» y «Limpiar historial») | `test_a11_consola_web` |
+| A11 | `GET /` sirve la consola (incluye el panel «Historial», su buscador, el mensaje sin coincidencias y «Limpiar historial») | `test_a11_consola_web` |
 | A12 | La respuesta incluye `entrada_redactada` sin PII (lo que guarda el historial) | `test_a12_entrada_redactada_para_historial` |
 
 Los tests no necesitan red ni Ollama: el modo `ollama` se prueba con un transporte HTTPX simulado.

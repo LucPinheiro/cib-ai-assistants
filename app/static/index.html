@@ -64,8 +64,22 @@
           <button id="btn-limpiar-historial" type="button"
             class="text-[11px] text-slate-400 hover:text-red-600 underline-offset-2 hover:underline hidden">Limpiar historial</button>
         </div>
+        <div id="historial-filtros" class="hidden mb-2 space-y-1.5">
+          <div class="relative">
+            <input id="historial-buscar" type="search" autocomplete="off" placeholder="Buscar en el historial..."
+              aria-label="Buscar en el historial"
+              class="w-full rounded-md border border-slate-300 bg-white pl-2.5 pr-7 py-1.5 text-[12px] focus:outline-none focus:ring-2 focus:ring-azul [&::-webkit-search-cancel-button]:hidden">
+            <button id="historial-buscar-limpiar" type="button" aria-label="Limpiar búsqueda"
+              class="hidden absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-slate-400 hover:text-navy hover:bg-slate-100 leading-none">×</button>
+          </div>
+          <div id="chips-asistente" class="flex flex-wrap gap-1" role="group" aria-label="Filtrar por asistente"></div>
+          <div id="chips-modo" class="flex flex-wrap gap-1" role="group" aria-label="Filtrar por modo"></div>
+        </div>
         <p id="historial-vacio" class="text-xs text-slate-400 bg-white border border-dashed border-slate-200 rounded-lg p-3">
           Las consultas que ejecutes aparecerán aquí. Se guardan solo en este navegador.
+        </p>
+        <p id="historial-sin-coincidencias" class="hidden text-xs text-slate-500 bg-white border border-dashed border-slate-200 rounded-lg p-3 text-center">
+          No hay consultas que coincidan con el filtro
         </p>
         <ol id="lista-historial" class="space-y-1.5 max-h-[420px] overflow-y-auto pr-1"></ol>
         <p class="mt-2 text-[10.5px] text-slate-400 leading-snug">🔒 Guardado en este navegador (máx. 20). Se guarda el documento con la PII ya redactada; el servidor no conserva historial.</p>
@@ -125,8 +139,6 @@
       <div id="panel-resultado" class="bg-white rounded-xl border border-slate-200 p-5 hidden" aria-live="polite">
         <div class="flex flex-wrap items-center gap-2 mb-4 pb-3 border-b border-slate-100">
           <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 mr-2">Resultado</span>
-          <span id="r-modo" class="text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold"></span>
-          <span id="r-modelo" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono"></span>
           <span id="r-pii" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 hidden"></span>
           <span id="r-duracion" class="text-[11px] text-slate-400 ml-auto"></span>
         </div>
@@ -257,11 +269,65 @@
       return hoy ? `Hoy, ${hora}` : `${f.toLocaleDateString("es-ES", { day: "2-digit", month: "short" })}, ${hora}`;
     }
 
+    // Búsqueda y filtros del historial (SPEC §5.1.1): en el navegador, en tiempo real, no se guardan.
+    const ETIQUETAS_ASISTENTE = {
+      "term-sheet-analyst": "Term Sheets",
+      "credit-committee-summarizer": "Comité",
+      "cib-rfp-responder": "RFPs",
+      "spec-first-tech-copilot": "Spec-First",
+    };
+    const filtros = { texto: "", asistente: "todos", modo: "todos" };
+
+    const normalizar = (t) => (t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+    function filtrosActivos() {
+      return filtros.texto.trim() !== "" || filtros.asistente !== "todos" || filtros.modo !== "todos";
+    }
+
+    function cumpleFiltros(h) {
+      if (filtros.asistente !== "todos" && h.assistant_id !== filtros.asistente) return false;
+      if (filtros.modo !== "todos" && h.modo !== filtros.modo) return false;
+      const palabras = normalizar(filtros.texto).split(/\s+/).filter(Boolean);
+      if (!palabras.length) return true;
+      const pajar = normalizar(`${h.assistant_name}\n${h.entrada}\n${h.respuesta_markdown}`);
+      return palabras.every((p) => pajar.includes(p));
+    }
+
+    function pintarChips(contenedor, opciones, valorActivo, alElegir) {
+      $(contenedor).replaceChildren(...opciones.map(([valor, etiqueta]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = etiqueta;
+        b.dataset.valor = valor;
+        b.setAttribute("aria-pressed", String(valor === valorActivo));
+        b.className = "text-[10.5px] px-2 py-0.5 rounded-full border transition " + (valor === valorActivo
+          ? "bg-navy text-white border-navy"
+          : "bg-white text-slate-600 border-slate-200 hover:border-azul hover:text-azul");
+        b.addEventListener("click", () => { alElegir(valor); pintarHistorial(); });
+        return b;
+      }));
+    }
+
+    function pintarFiltros(hayHistorial) {
+      $("historial-filtros").classList.toggle("hidden", !hayHistorial);
+      $("historial-buscar-limpiar").classList.toggle("hidden", filtros.texto === "");
+      pintarChips("chips-asistente",
+        [["todos", "Todos"], ...estado.asistentes.map((a) => [a.id, ETIQUETAS_ASISTENTE[a.id] || a.nombre])],
+        filtros.asistente, (v) => { filtros.asistente = v; });
+      pintarChips("chips-modo", [["todos", "Todos"], ["ollama", "ollama"], ["mock", "mock"]],
+        filtros.modo, (v) => { filtros.modo = v; });
+    }
+
     function pintarHistorial() {
-      const lista = leerHistorial();
-      $("historial-titulo").textContent = `Historial (${lista.length})`;
-      $("historial-vacio").classList.toggle("hidden", lista.length > 0);
-      $("btn-limpiar-historial").classList.toggle("hidden", lista.length === 0);
+      const todas = leerHistorial();
+      const lista = todas.filter(cumpleFiltros);
+      $("historial-titulo").textContent = filtrosActivos()
+        ? `Historial (${lista.length} de ${todas.length})`
+        : `Historial (${todas.length})`;
+      $("historial-vacio").classList.toggle("hidden", todas.length > 0);
+      $("historial-sin-coincidencias").classList.toggle("hidden", !(todas.length > 0 && lista.length === 0));
+      $("btn-limpiar-historial").classList.toggle("hidden", todas.length === 0);
+      pintarFiltros(todas.length > 0);
       const ol = $("lista-historial");
       ol.replaceChildren(...lista.map((h) => {
         const asistente = estado.asistentes.find((a) => a.id === h.assistant_id);
@@ -448,11 +514,6 @@
     }
 
     function pintarResultado(r) {
-      const modo = $("r-modo");
-      modo.textContent = "modo: " + r.modo + (r.fallback ? " (fallback)" : "");
-      modo.className = "text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold " +
-        (r.modo === "ollama" ? "bg-azul text-white" : "bg-ambar text-navy");
-      $("r-modelo").textContent = r.modelo;
       const pii = Object.entries(r.pii_redactada || {});
       $("r-pii").textContent = "PII redactada: " + pii.map(([t, n]) => `${t} ×${n}`).join(", ");
       $("r-pii").classList.toggle("hidden", pii.length === 0);
@@ -485,6 +546,17 @@
     $("btn-ejecutar").addEventListener("click", ejecutar);
     $("btn-copiar").addEventListener("click", copiarPrompt);
     $("btn-limpiar-historial").addEventListener("click", limpiarHistorial);
+    $("historial-buscar").addEventListener("input", (e) => { filtros.texto = e.target.value; pintarHistorial(); });
+    $("historial-buscar").addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && filtros.texto) { e.stopPropagation(); limpiarBusqueda(); }
+    });
+    $("historial-buscar-limpiar").addEventListener("click", limpiarBusqueda);
+    function limpiarBusqueda() {
+      filtros.texto = "";
+      $("historial-buscar").value = "";
+      pintarHistorial();
+      $("historial-buscar").focus();
+    }
     $("btn-cerrar").addEventListener("click", cerrarModal);
     $("modal-fondo").addEventListener("click", cerrarModal);
     $("entrada").addEventListener("input", actualizarContador);

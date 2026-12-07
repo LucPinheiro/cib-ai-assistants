@@ -46,7 +46,7 @@ Cada uno se usa de tres formas:
 <p align="center">
   <img src="docs/img/consola-asistentes.png" alt="Consola con el selector de los 4 asistentes y la ficha generada del term sheet" width="100%">
   <br>
-  <sub>Consola: selector de los 4 Gems/GPTs con su categoría, <b>Historial (3)</b> con las últimas consultas guardadas en el navegador, el term sheet ficticio de 160 M€ cargado con un clic y la ficha generada (partes, pricing con ratchet, covenants con su test, 8 puntos de negociación priorizados y datos no especificados). Insignia de modo visible: <code>mock</code></sub>
+  <sub>Consola: selector de los 4 Gems/GPTs con su categoría, <b>Historial (3)</b> con las últimas consultas guardadas en el navegador, el term sheet ficticio de 160 M€ cargado con un clic y la ficha generada (partes, pricing con ratchet, covenants con su test, 8 puntos de negociación priorizados y datos no especificados).</sub>
 </p>
 
 <p align="center">
@@ -245,11 +245,17 @@ Variables: `APP_MODE` (`ollama` \| `mock`), `OLLAMA_BASE_URL`, `OLLAMA_MODEL` (`
 - **«Ver / Copiar System Prompt»:** modal con el prompt exacto, botón de copiar, pasos para Gems y
   Custom GPTs, *conversation starters* y capacidades recomendadas.
 - **«Cargar Ejemplo Real CIB»:** rellena el documento de ejemplo del asistente activo.
-- **Resultado** en Markdown renderizado y **saneado** (marked + DOMPurify), con insignias de modo
-  (`ollama` azul / `mock` ámbar), *fallback*, PII redactada y duración.
+- **Resultado** en Markdown renderizado y **saneado** (marked + DOMPurify), con la PII redactada,
+  la duración y el aviso de *fallback* si Ollama no respondió. El modo y el modelo no se muestran en
+  el resultado (siguen en la API).
 - **Historial (N)** en la barra lateral: las últimas **20** ejecuciones correctas con asistente,
   fecha y hora, modo y un resumen. Al pulsar una, se recuperan su asistente, su documento y su
   resultado para revisarlo o copiarlo; **«Limpiar historial»** lo borra todo.
+- **Buscador y filtros del historial** (en tiempo real, en el navegador): texto libre en la
+  entrada, la respuesta y el nombre del asistente (sin distinguir mayúsculas ni tildes; `×` o `Esc`
+  para limpiar), chips por asistente (`Todos`, `Term Sheets`, `Comité`, `RFPs`, `Spec-First`) y por
+  modo (`Todos`, `ollama`, `mock`). El contador pasa a `Historial (2 de 6)` y, si nada coincide,
+  muestra «No hay consultas que coincidan con el filtro».
 - Enlaces directos por asistente: `http://localhost:8002/#cib-rfp-responder`.
 
 > **Privacidad del historial.** Vive solo en el `localStorage` de tu navegador
