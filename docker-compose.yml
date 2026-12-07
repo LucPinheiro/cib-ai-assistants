@@ -1,0 +1,17 @@
+name: cib-ai-assistants
+
+services:
+  assistants-ui:
+    build: .
+    ports:
+      - "8002:8002"
+    restart: unless-stopped
+    environment:
+      # Por defecto usa el Ollama que corre en el host (fuera del contenedor).
+      # Sin Ollama, la API responde en modo mock (fallback) sin fallar.
+      APP_MODE: ${APP_MODE:-ollama}
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-180}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

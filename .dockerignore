@@ -1,0 +1,14 @@
+.git
+.venv
+venv
+__pycache__/
+*.pyc
+.pytest_cache/
+.claude/
+docs/
+scripts/
+*.md
+!prompts/*.md
+.dockerignore
+Dockerfile
+docker-compose.yml

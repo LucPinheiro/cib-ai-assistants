@@ -1,0 +1,273 @@
+"""Tests de CIB AI Assistants. Trazabilidad requisito ↔ test en SPEC §6.
+
+No necesitan red ni Ollama: el modo `ollama` se prueba con un transporte HTTPX simulado.
+"""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import engine
+from app.main import MAX_CARACTERES, app
+from app.prompt_loader import (
+    AVISO_ESTANDAR,
+    CATALOGO,
+    CLAVES_OBLIGATORIAS,
+    DIR_PROMPTS,
+    SECCIONES_OBLIGATORIAS,
+    cargar_asistentes,
+    cargar_ejemplos,
+    parsear_cabecera,
+)
+
+IDS = list(CATALOGO)
+
+# Encabezado que debe aparecer en la respuesta mock de cada asistente (su «Formato de salida»).
+ENCABEZADO_SALIDA = {
+    "term-sheet-analyst": "## Ficha del Term Sheet",
+    "credit-committee-summarizer": "## Ficha Ejecutiva para Comité de Crédito",
+    "cib-rfp-responder": "## Propuesta de respuesta al RFP",
+    "spec-first-tech-copilot": "## Code Review Spec-First",
+}
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("APP_MODE", "mock")
+    with TestClient(app) as c:
+        yield c
+
+
+def _ejecutar(client: TestClient, assistant_id: str, texto: str) -> httpx.Response:
+    return client.post("/api/v1/ejecutar", json={"assistant_id": assistant_id, "user_input": texto})
+
+
+# ---------------------------------------------------------------------------
+# P · Prompts versionados (SPEC §3)
+# ---------------------------------------------------------------------------
+
+
+def test_p1_existen_los_cuatro_prompts():
+    assert len(CATALOGO) == 4
+    for archivo in CATALOGO.values():
+        assert (DIR_PROMPTS / archivo).is_file(), f"Falta prompts/{archivo}"
+
+
+@pytest.mark.parametrize("assistant_id", IDS)
+def test_p2_secciones_obligatorias(assistant_id: str):
+    asistente = cargar_asistentes()[assistant_id]
+    for seccion in ("Rol", "Guardrails", "Formato de salida"):
+        assert f"### {seccion}" in asistente.system_prompt, f"{assistant_id}: falta '### {seccion}'"
+    for seccion in SECCIONES_OBLIGATORIAS:
+        assert seccion in asistente.secciones
+    # Orden de SPEC §3.2: Rol → Contexto → Instrucciones → Guardrails → Formato → Ejemplo.
+    posiciones = [asistente.secciones.index(s) for s in SECCIONES_OBLIGATORIAS]
+    assert posiciones == sorted(posiciones)
+
+
+@pytest.mark.parametrize("assistant_id", IDS)
+def test_p3_metadatos_obligatorios(assistant_id: str):
+    texto = (DIR_PROMPTS / CATALOGO[assistant_id]).read_text(encoding="utf-8").replace("\r\n", "\n")
+    cabecera = parsear_cabecera(texto)
+    for clave in CLAVES_OBLIGATORIAS:
+        assert cabecera.get(clave), f"{assistant_id}: falta '{clave}' en la cabecera"
+    assert cabecera["id"] == assistant_id
+    assert isinstance(cabecera["conversation_starters"], list) and len(cabecera["conversation_starters"]) >= 3
+    assert "## Configuración para Gemini Gem / Custom GPT" in texto
+    assert "## Ejemplo de entrada / salida" in texto
+
+
+@pytest.mark.parametrize("assistant_id", IDS)
+def test_p4_guardrails_comunes(assistant_id: str):
+    prompt = cargar_asistentes()[assistant_id].system_prompt
+    guardrails = prompt.split("### Guardrails", 1)[1].split("### Formato de salida", 1)[0]
+    for codigo in ("G1", "G2", "G3", "G4", "G5", "G6"):
+        assert f"- {codigo} ·" in guardrails, f"{assistant_id}: falta el guardrail {codigo}"
+    assert "No especificado en el documento" in guardrails
+    assert "[REDACTADO]" in guardrails
+    assert AVISO_ESTANDAR in prompt
+
+
+# ---------------------------------------------------------------------------
+# D · Ejemplos
+# ---------------------------------------------------------------------------
+
+
+def test_d1_un_ejemplo_por_asistente():
+    ejemplos = cargar_ejemplos()
+    assert set(ejemplos) == set(IDS)
+    for ejemplo in ejemplos.values():
+        assert len(ejemplo.contenido) > 400
+        assert ejemplo.titulo
+
+
+# ---------------------------------------------------------------------------
+# R · Redacción de PII (SPEC §4.3)
+# ---------------------------------------------------------------------------
+
+
+def test_r1_redaccion_pii():
+    texto = (
+        "Contacto: ana.garcia@empresa.example, tel. +34 612 345 678. "
+        "IBAN ES91 2100 0418 4502 0005 1332. DNI 12345678Z y NIE X1234567L."
+    )
+    redactado, recuento = engine.redactar_pii(texto)
+    for valor in ("ana.garcia@empresa.example", "612 345 678", "ES91 2100", "12345678Z", "X1234567L"):
+        assert valor not in redactado
+    assert recuento == {"email": 1, "iban": 1, "dni_nie": 2, "telefono": 1}
+    assert redactado.count(engine.REDACTADO) == 5
+
+
+def test_r2_texto_sin_pii_intacto():
+    texto = "Term Loan de 120.000.000 EUR a 5 años. Margen: 225 pb. DFN/EBITDA ≤ 3,75x. Fecha: 18/11/2026."
+    assert engine.redactar_pii(texto) == (texto, {})
+
+
+# ---------------------------------------------------------------------------
+# A · API
+# ---------------------------------------------------------------------------
+
+
+def test_a1_health(client: TestClient):
+    r = client.get("/health")
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["status"] == "ok"
+    assert datos["servicio"] == "cib-ai-assistants"
+    assert datos["asistentes"] == 4
+    assert datos["modo"] == "mock"
+
+
+def test_a2_lista_asistentes(client: TestClient):
+    r = client.get("/api/v1/asistentes")
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["total"] == 4
+    assert [a["id"] for a in datos["asistentes"]] == IDS
+    for a in datos["asistentes"]:
+        assert a["descripcion"] and a["categoria"] and a["nombre"]
+        assert a["system_prompt"].startswith("### Rol")
+        assert "### Guardrails" in a["system_prompt"]
+
+
+def test_a3_lista_ejemplos(client: TestClient):
+    r = client.get("/api/v1/ejemplos")
+    assert r.status_code == 200
+    assert {e["assistant_id"] for e in r.json()["ejemplos"]} == set(IDS)
+
+
+@pytest.mark.parametrize("assistant_id", IDS)
+def test_a4_ejecutar_mock_cada_asistente(client: TestClient, assistant_id: str):
+    r = _ejecutar(client, assistant_id, cargar_ejemplos()[assistant_id].contenido)
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["assistant_id"] == assistant_id
+    assert datos["modo"] == "mock" and datos["modelo"] == engine.MODELO_MOCK
+    assert datos["fallback"] is False
+    md = datos["respuesta_markdown"]
+    assert md.startswith(ENCABEZADO_SALIDA[assistant_id])
+    assert md.rstrip().endswith(AVISO_ESTANDAR)
+
+
+def test_a4b_contenido_mock_relevante(client: TestClient):
+    """El mock extrae datos reales del documento (no es un texto fijo)."""
+    ejemplos = cargar_ejemplos()
+    ts = _ejecutar(client, "term-sheet-analyst", ejemplos["term-sheet-analyst"].contenido).json()["respuesta_markdown"]
+    assert "≤ 3,75x" in ts and "Equity cure" in ts and "120.000.000 EUR" in ts
+    comite = _ejecutar(client, "credit-committee-summarizer", ejemplos["credit-committee-summarizer"].contenido).json()
+    assert "3,23x" in comite["respuesta_markdown"]  # incoherencia 310 / 96 frente a 2,9x declarado
+    copiloto = _ejecutar(client, "spec-first-tech-copilot", ejemplos["spec-first-tech-copilot"].contenido).json()
+    md = copiloto["respuesta_markdown"]
+    assert "Bloquear merge" in md and "Inyección SQL" in md and "sk-live" not in md
+
+
+def test_a5_mock_determinista(client: TestClient):
+    texto = cargar_ejemplos()["cib-rfp-responder"].contenido
+    r1 = _ejecutar(client, "cib-rfp-responder", texto).json()
+    r2 = _ejecutar(client, "cib-rfp-responder", texto).json()
+    assert r1["respuesta_markdown"] == r2["respuesta_markdown"]
+
+
+def test_a6_asistente_inexistente_404(client: TestClient):
+    r = _ejecutar(client, "asistente-que-no-existe", "Texto cualquiera")
+    assert r.status_code == 404
+    assert "no encontrado" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "cuerpo",
+    [
+        {"assistant_id": "term-sheet-analyst", "user_input": ""},
+        {"assistant_id": "term-sheet-analyst", "user_input": "   \n  "},
+        {"assistant_id": "term-sheet-analyst", "user_input": "x" * (MAX_CARACTERES + 1)},
+        {"assistant_id": "term-sheet-analyst"},
+        {"user_input": "Term sheet"},
+        {"assistant_id": "term-sheet-analyst", "user_input": "Term sheet", "temperatura": 2},
+    ],
+    ids=["vacio", "solo-espacios", "demasiado-largo", "sin-user_input", "sin-assistant_id", "campo-extra"],
+)
+def test_a7_validacion_422(client: TestClient, cuerpo: dict):
+    r = client.post("/api/v1/ejecutar", json=cuerpo)
+    assert r.status_code == 422
+
+
+def test_a8_pii_redactada_en_api(client: TestClient):
+    texto = cargar_ejemplos()["cib-rfp-responder"].contenido
+    datos = _ejecutar(client, "cib-rfp-responder", texto).json()
+    assert datos["pii_redactada"] == {"email": 1, "telefono": 1}
+    assert "velez-retail.example" not in datos["respuesta_markdown"]
+    assert "612 345 678" not in datos["respuesta_markdown"]
+
+
+def test_a9_fallback_si_ollama_no_responde(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("APP_MODE", "ollama")
+
+    def caido(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("sin conexión", request=request)
+
+    monkeypatch.setattr(engine, "_transporte_ollama", httpx.MockTransport(caido))
+    r = _ejecutar(client, "term-sheet-analyst", cargar_ejemplos()["term-sheet-analyst"].contenido)
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["modo"] == "mock" and datos["modo_configurado"] == "ollama"
+    assert datos["fallback"] is True
+    assert "ConnectError" in datos["aviso"]
+    assert datos["respuesta_markdown"].startswith("## Ficha del Term Sheet")
+
+
+def test_a10_modo_ollama_con_transporte_simulado(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("APP_MODE", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://ollama-test:11434")
+    monkeypatch.setenv("OLLAMA_MODEL", "llama3.2:3b")
+    recibido: dict = {}
+
+    def ollama(request: httpx.Request) -> httpx.Response:
+        recibido["url"] = str(request.url)
+        recibido["cuerpo"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "## Ficha Ejecutiva para Comité de Crédito\nOK"}})
+
+    monkeypatch.setattr(engine, "_transporte_ollama", httpx.MockTransport(ollama))
+    r = _ejecutar(client, "credit-committee-summarizer", "Memoria: préstamo de 10 M€. Contacto: gestor@banco.example")
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["modo"] == "ollama" and datos["modelo"] == "llama3.2:3b" and datos["fallback"] is False
+    assert recibido["url"] == "http://ollama-test:11434/api/chat"
+    mensajes = recibido["cuerpo"]["messages"]
+    assert mensajes[0]["role"] == "system"
+    assert mensajes[0]["content"] == cargar_asistentes()["credit-committee-summarizer"].system_prompt
+    # La PII se redacta antes de salir hacia el modelo.
+    assert "gestor@banco.example" not in mensajes[1]["content"] and "[REDACTADO]" in mensajes[1]["content"]
+    # El aviso estándar se añade si el modelo lo omite (G3).
+    assert datos["respuesta_markdown"].rstrip().endswith(AVISO_ESTANDAR)
+
+
+def test_a11_consola_web(client: TestClient):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    for texto in ("Ver / Copiar System Prompt", "Cargar Ejemplo Real CIB", "/api/v1/ejecutar"):
+        assert texto in r.text

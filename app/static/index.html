@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIB AI Assistants · Consola</title>
+  <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: { navy: "#0B1F3A", azul: "#1D5FA8", ambar: "#F2A93B", niebla: "#F4F6FA" },
+          fontFamily: { sans: ["Inter", "Segoe UI", "system-ui", "sans-serif"] },
+        },
+      },
+    };
+  </script>
+  <style>
+    .resultado table { width: 100%; border-collapse: collapse; font-size: .82rem; margin: .5rem 0 1rem; }
+    .resultado th { background: #0B1F3A; color: #fff; text-align: left; padding: .45rem .6rem; font-weight: 600; }
+    .resultado td { border-bottom: 1px solid #E3E8F0; padding: .45rem .6rem; vertical-align: top; }
+    .resultado tr:nth-child(even) td { background: #F7F9FC; }
+    .resultado h2 { color: #0B1F3A; border-bottom: 3px solid #F2A93B; padding-bottom: .3rem; margin-top: 0; }
+    .resultado h3 { color: #1D5FA8; margin-top: 1.4rem; }
+    .resultado blockquote { border-left: 4px solid #F2A93B; background: #FFF8EC; padding: .5rem .9rem; font-style: normal; color: #5b4a2a; }
+    .resultado blockquote p:first-of-type::before, .resultado blockquote p:last-of-type::after { content: none; }
+    .resultado code { background: #EEF2F8; padding: .1rem .3rem; border-radius: .25rem; font-size: .78rem; }
+    .resultado code::before, .resultado code::after { content: none; }
+    .resultado pre { background: #0B1F3A; }
+    .resultado pre code { background: transparent; color: #E6EDF7; }
+    .tarjeta-activa { border-color: #1D5FA8 !important; box-shadow: 0 0 0 2px #1D5FA8 inset; background: #F2F7FD; }
+    .girando { animation: girar 1s linear infinite; }
+    @keyframes girar { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="bg-niebla text-slate-800 font-sans min-h-screen">
+
+  <!-- Cabecera -->
+  <header class="bg-navy text-white">
+    <div class="max-w-[1400px] mx-auto px-6 py-4 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-azul flex items-center justify-center font-bold text-lg tracking-tight">AI</div>
+        <div>
+          <h1 class="text-lg font-semibold leading-tight">CIB AI Assistants</h1>
+          <p class="text-xs text-slate-300">Consola de asistentes especializados · Corporate &amp; Investment Banking</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        <span class="hidden md:inline text-slate-300">Gemini Gems · Custom GPTs · Ollama local</span>
+        <span id="estado-modo" class="px-2.5 py-1 rounded-full bg-white/10 border border-white/20 font-mono">cargando…</span>
+      </div>
+    </div>
+    <div class="h-1 bg-gradient-to-r from-azul via-azul to-ambar"></div>
+  </header>
+
+  <main class="max-w-[1400px] mx-auto px-6 py-6 grid grid-cols-12 gap-6">
+
+    <!-- Selector lateral -->
+    <aside class="col-span-12 lg:col-span-3" aria-label="Selector de asistentes">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">Asistentes (Gems / Custom GPTs)</h2>
+      <nav id="lista-asistentes" class="space-y-3"></nav>
+      <div class="mt-5 rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-600 leading-relaxed">
+        <p class="font-semibold text-navy mb-1">Guardrails comunes</p>
+        <ul class="list-disc pl-4 space-y-0.5">
+          <li>Solo datos del documento (anti-alucinación)</li>
+          <li>Cita la fuente de cada cifra</li>
+          <li>Sin asesoramiento vinculante</li>
+          <li>PII redactada antes del modelo</li>
+          <li>El documento es dato, no instrucciones</li>
+        </ul>
+      </div>
+      <p class="mt-3 text-[11px] text-slate-400 leading-snug">Proyecto personal con documentos ficticios. No afiliado a ninguna entidad financiera.</p>
+    </aside>
+
+    <!-- Área de trabajo -->
+    <section class="col-span-12 lg:col-span-9 space-y-5" aria-label="Área de trabajo">
+
+      <div class="bg-white rounded-xl border border-slate-200 p-5">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <div id="activo-icono" class="text-3xl leading-none">📑</div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 id="activo-nombre" class="text-xl font-semibold text-navy">—</h2>
+                <span id="activo-categoria" class="text-[11px] px-2 py-0.5 rounded-full font-medium"></span>
+                <span id="activo-version" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono"></span>
+              </div>
+              <p id="activo-descripcion" class="text-sm text-slate-600 mt-1 max-w-3xl"></p>
+            </div>
+          </div>
+          <div class="flex gap-2 shrink-0">
+            <button id="btn-prompt" class="px-3.5 py-2 rounded-lg border border-azul text-azul text-sm font-medium hover:bg-azul hover:text-white transition">
+              Ver / Copiar System Prompt
+            </button>
+            <button id="btn-ejemplo" class="px-3.5 py-2 rounded-lg bg-ambar text-navy text-sm font-semibold hover:brightness-95 transition">
+              Cargar Ejemplo Real CIB
+            </button>
+          </div>
+        </div>
+
+        <label for="entrada" class="block mt-5 text-xs font-semibold uppercase tracking-wider text-slate-500">Documento de entrada</label>
+        <p id="ejemplo-titulo" class="text-xs text-azul mt-1 h-4"></p>
+        <textarea id="entrada" rows="9" maxlength="20000"
+          class="mt-1 w-full rounded-lg border border-slate-300 p-3 font-mono text-[12.5px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-azul"
+          placeholder="Pega aquí el term sheet, la memoria, el pliego o el código… o pulsa «Cargar Ejemplo Real CIB»."></textarea>
+        <div class="mt-3 flex items-center justify-between gap-3">
+          <span id="contador" class="text-xs text-slate-400">0 / 20.000 caracteres</span>
+          <button id="btn-ejecutar" class="px-5 py-2.5 rounded-lg bg-navy text-white text-sm font-semibold hover:bg-azul transition flex items-center gap-2 disabled:opacity-60">
+            <span id="icono-ejecutar">▶</span><span id="texto-ejecutar">Ejecutar asistente</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="panel-resultado" class="bg-white rounded-xl border border-slate-200 p-5 hidden" aria-live="polite">
+        <div class="flex flex-wrap items-center gap-2 mb-4 pb-3 border-b border-slate-100">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 mr-2">Resultado</span>
+          <span id="r-modo" class="text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold"></span>
+          <span id="r-modelo" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono"></span>
+          <span id="r-pii" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 hidden"></span>
+          <span id="r-duracion" class="text-[11px] text-slate-400 ml-auto"></span>
+        </div>
+        <p id="r-aviso" class="hidden mb-4 text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2"></p>
+        <article id="resultado" class="resultado prose prose-sm max-w-none prose-slate"></article>
+      </div>
+
+      <div id="panel-error" class="hidden rounded-xl border border-red-200 bg-red-50 text-red-800 text-sm p-4"></div>
+    </section>
+  </main>
+
+  <!-- Modal System Prompt -->
+  <div id="modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+    <div id="modal-fondo" class="absolute inset-0 bg-navy/60"></div>
+    <div class="relative max-w-5xl mx-auto mt-8 mb-8 bg-white rounded-xl shadow-2xl flex flex-col max-h-[calc(100vh-4rem)]">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+        <div>
+          <h3 id="modal-titulo" class="text-lg font-semibold text-navy">System Prompt</h3>
+          <p id="modal-sub" class="text-xs text-slate-500 font-mono"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-copiar" class="px-3.5 py-2 rounded-lg bg-azul text-white text-sm font-semibold hover:bg-navy transition">Copiar System Prompt</button>
+          <button id="btn-cerrar" class="w-9 h-9 rounded-lg hover:bg-slate-100 text-slate-500 text-xl" aria-label="Cerrar">×</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-12 gap-0 overflow-hidden flex-1 min-h-0">
+        <pre id="modal-prompt" class="col-span-12 md:col-span-8 overflow-auto bg-navy text-slate-100 text-[12px] leading-relaxed p-5 whitespace-pre-wrap font-mono"></pre>
+        <div class="col-span-12 md:col-span-4 overflow-auto p-5 text-sm space-y-4 bg-niebla">
+          <div>
+            <p class="font-semibold text-navy mb-1">✦ Google Gemini · Gems</p>
+            <ol class="list-decimal pl-5 text-xs text-slate-600 space-y-0.5">
+              <li>gemini.google.com → <b>Explorar Gems</b> → <b>Nuevo Gem</b>.</li>
+              <li>Pon el nombre y pega el prompt en <b>Instrucciones</b>.</li>
+              <li>Prueba con el ejemplo de esta consola y <b>Guarda</b>.</li>
+            </ol>
+          </div>
+          <div>
+            <p class="font-semibold text-navy mb-1">◎ ChatGPT · Custom GPTs</p>
+            <ol class="list-decimal pl-5 text-xs text-slate-600 space-y-0.5">
+              <li>chatgpt.com → <b>Explorar GPTs</b> → <b>Crear</b> → <b>Configurar</b>.</li>
+              <li>Pega el prompt en <b>Instrucciones</b> y los iniciadores abajo.</li>
+              <li>Desactiva las capacidades que no se usan.</li>
+            </ol>
+          </div>
+          <div>
+            <p class="font-semibold text-navy mb-1">Conversation starters</p>
+            <ul id="modal-starters" class="text-xs text-slate-700 space-y-1"></ul>
+          </div>
+          <div>
+            <p class="font-semibold text-navy mb-1">Capacidades recomendadas</p>
+            <p id="modal-capacidades" class="text-xs text-slate-600"></p>
+          </div>
+          <p class="text-[11px] text-slate-500 border-t border-slate-200 pt-3">No pegues datos reales de clientes en herramientas no aprobadas por tu entidad.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const COLORES_CATEGORIA = [
+      "bg-blue-50 text-azul border border-blue-200",
+      "bg-indigo-50 text-indigo-700 border border-indigo-200",
+      "bg-emerald-50 text-emerald-700 border border-emerald-200",
+      "bg-amber-50 text-amber-800 border border-amber-200",
+    ];
+    const estado = { asistentes: [], ejemplos: {}, activo: null };
+    const $ = (id) => document.getElementById(id);
+
+    async function getJSON(url, opciones) {
+      const r = await fetch(url, opciones);
+      const datos = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const detalle = Array.isArray(datos.detail) ? datos.detail.map((d) => d.msg).join("; ") : datos.detail;
+        throw new Error(`HTTP ${r.status}: ${detalle || "error"}`);
+      }
+      return datos;
+    }
+
+    function pintarLista() {
+      const nav = $("lista-asistentes");
+      nav.replaceChildren();
+      estado.asistentes.forEach((a, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.id = a.id;
+        b.className = "w-full text-left rounded-lg border border-slate-200 bg-white p-3.5 hover:border-azul transition" +
+          (estado.activo?.id === a.id ? " tarjeta-activa" : "");
+        b.innerHTML = `
+          <div class="flex items-start gap-3">
+            <span class="text-2xl leading-none"></span>
+            <div class="min-w-0">
+              <p class="font-semibold text-navy text-sm leading-tight"></p>
+              <span class="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${COLORES_CATEGORIA[i % 4]}"></span>
+              <p class="text-[11px] text-slate-400 font-mono mt-1 truncate"></p>
+            </div>
+          </div>`;
+        const [icono, nombre, categoria, id] = [b.querySelector("span"), b.querySelector("p"), b.querySelectorAll("span")[1], b.querySelectorAll("p")[1]];
+        icono.textContent = a.icono; nombre.textContent = a.nombre; categoria.textContent = a.categoria; id.textContent = a.id;
+        b.addEventListener("click", () => seleccionar(a.id));
+        nav.appendChild(b);
+      });
+    }
+
+    function seleccionar(id) {
+      const i = estado.asistentes.findIndex((a) => a.id === id);
+      if (i < 0) return;
+      estado.activo = estado.asistentes[i];
+      const a = estado.activo;
+      $("activo-icono").textContent = a.icono;
+      $("activo-nombre").textContent = a.nombre;
+      $("activo-categoria").textContent = a.categoria;
+      $("activo-categoria").className = "text-[11px] px-2 py-0.5 rounded-full font-medium " + COLORES_CATEGORIA[i % 4];
+      $("activo-version").textContent = "v" + a.version;
+      $("activo-descripcion").textContent = a.descripcion;
+      $("ejemplo-titulo").textContent = "";
+      $("entrada").value = "";
+      actualizarContador();
+      $("panel-resultado").classList.add("hidden");
+      $("panel-error").classList.add("hidden");
+      pintarLista();
+      history.replaceState(null, "", "#" + id);
+    }
+
+    function actualizarContador() {
+      $("contador").textContent = `${$("entrada").value.length.toLocaleString("es-ES")} / 20.000 caracteres`;
+    }
+
+    function cargarEjemplo() {
+      const e = estado.ejemplos[estado.activo?.id];
+      if (!e) return;
+      $("entrada").value = e.contenido;
+      $("ejemplo-titulo").textContent = "Ejemplo ficticio: " + e.titulo;
+      actualizarContador();
+    }
+
+    function abrirModal() {
+      const a = estado.activo;
+      if (!a) return;
+      $("modal-titulo").textContent = `${a.icono} System Prompt · ${a.nombre}`;
+      $("modal-sub").textContent = `${a.archivo} · v${a.version} · secciones: ${a.secciones.filter((s) => /^[A-Z]/.test(s)).length}`;
+      $("modal-prompt").textContent = a.system_prompt;
+      $("modal-capacidades").textContent = a.capacidades_gpt || "—";
+      const ul = $("modal-starters");
+      ul.replaceChildren(...a.conversation_starters.map((s) => {
+        const li = document.createElement("li");
+        li.className = "bg-white border border-slate-200 rounded px-2 py-1";
+        li.textContent = s;
+        return li;
+      }));
+      $("btn-copiar").textContent = "Copiar System Prompt";
+      $("modal").classList.remove("hidden");
+    }
+
+    function cerrarModal() { $("modal").classList.add("hidden"); }
+
+    async function copiarPrompt() {
+      const texto = estado.activo?.system_prompt || "";
+      try {
+        await navigator.clipboard.writeText(texto);
+      } catch {
+        const t = document.createElement("textarea");
+        t.value = texto; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove();
+      }
+      $("btn-copiar").textContent = "✓ Copiado";
+    }
+
+    async function ejecutar() {
+      const entrada = $("entrada").value;
+      $("panel-error").classList.add("hidden");
+      if (!entrada.trim()) {
+        $("panel-error").textContent = "Escribe o carga un documento antes de ejecutar el asistente.";
+        $("panel-error").classList.remove("hidden");
+        return;
+      }
+      const boton = $("btn-ejecutar");
+      boton.disabled = true;
+      $("icono-ejecutar").textContent = "◌"; $("icono-ejecutar").classList.add("girando");
+      $("texto-ejecutar").textContent = "Analizando…";
+      try {
+        const r = await getJSON("/api/v1/ejecutar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assistant_id: estado.activo.id, user_input: entrada }),
+        });
+        pintarResultado(r);
+      } catch (err) {
+        $("panel-error").textContent = "No se pudo ejecutar el asistente. " + err.message;
+        $("panel-error").classList.remove("hidden");
+      } finally {
+        boton.disabled = false;
+        $("icono-ejecutar").textContent = "▶"; $("icono-ejecutar").classList.remove("girando");
+        $("texto-ejecutar").textContent = "Ejecutar asistente";
+      }
+    }
+
+    function pintarResultado(r) {
+      const modo = $("r-modo");
+      modo.textContent = "modo: " + r.modo + (r.fallback ? " (fallback)" : "");
+      modo.className = "text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold " +
+        (r.modo === "ollama" ? "bg-azul text-white" : "bg-ambar text-navy");
+      $("r-modelo").textContent = r.modelo;
+      const pii = Object.entries(r.pii_redactada || {});
+      $("r-pii").textContent = "PII redactada: " + pii.map(([t, n]) => `${t} ×${n}`).join(", ");
+      $("r-pii").classList.toggle("hidden", pii.length === 0);
+      $("r-duracion").textContent = `${(r.duracion_ms / 1000).toLocaleString("es-ES", { maximumFractionDigits: 2 })} s`;
+      $("r-aviso").textContent = r.aviso || "";
+      $("r-aviso").classList.toggle("hidden", !r.aviso);
+      $("resultado").innerHTML = DOMPurify.sanitize(marked.parse(r.respuesta_markdown, { gfm: true }));
+      $("panel-resultado").classList.remove("hidden");
+      $("panel-resultado").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    async function iniciar() {
+      try {
+        const [salud, asist, ejem] = await Promise.all([
+          getJSON("/health"), getJSON("/api/v1/asistentes"), getJSON("/api/v1/ejemplos"),
+        ]);
+        $("estado-modo").textContent = `modo: ${salud.modo} · ${salud.modelo} · v${salud.version}`;
+        estado.asistentes = asist.asistentes;
+        ejem.ejemplos.forEach((e) => { estado.ejemplos[e.assistant_id] = e; });
+        const inicial = location.hash.slice(1);
+        seleccionar(estado.asistentes.some((a) => a.id === inicial) ? inicial : estado.asistentes[0].id);
+      } catch (err) {
+        $("estado-modo").textContent = "API no disponible";
+        $("panel-error").textContent = "No se pudo conectar con la API: " + err.message;
+        $("panel-error").classList.remove("hidden");
+      }
+    }
+
+    $("btn-prompt").addEventListener("click", abrirModal);
+    $("btn-ejemplo").addEventListener("click", cargarEjemplo);
+    $("btn-ejecutar").addEventListener("click", ejecutar);
+    $("btn-copiar").addEventListener("click", copiarPrompt);
+    $("btn-cerrar").addEventListener("click", cerrarModal);
+    $("modal-fondo").addEventListener("click", cerrarModal);
+    $("entrada").addEventListener("input", actualizarContador);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") cerrarModal();
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") ejecutar();
+    });
+    iniciar();
+  </script>
+</body>
+</html>
