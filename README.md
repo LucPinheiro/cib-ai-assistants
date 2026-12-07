@@ -12,7 +12,7 @@
   <img alt="Gemini Gems" src="https://img.shields.io/badge/Gemini-Gems-1D5FA8">
   <img alt="Custom GPTs" src="https://img.shields.io/badge/ChatGPT-Custom%20GPTs-1D5FA8">
   <img alt="Docker Compose" src="https://img.shields.io/badge/deploy-Docker%20Compose-1D5FA8">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-36%20passed-2E7D32">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-37%20passed-2E7D32">
   <img alt="Spec-First" src="https://img.shields.io/badge/método-Spec--First-F2A93B">
   <img alt="Claude Code" src="https://img.shields.io/badge/desarrollado%20con-Claude%20Code-F2A93B">
 </p>
@@ -46,7 +46,7 @@ Cada uno se usa de tres formas:
 <p align="center">
   <img src="docs/img/consola-asistentes.png" alt="Consola con el selector de los 4 asistentes y la ficha generada del term sheet" width="100%">
   <br>
-  <sub>Consola: selector de los 4 Gems/GPTs con su categoría, el term sheet ficticio de 160 M€ cargado con un clic y la ficha generada (partes, pricing con ratchet, covenants con su test, 8 puntos de negociación priorizados y datos no especificados). Insignia de modo visible: <code>mock</code></sub>
+  <sub>Consola: selector de los 4 Gems/GPTs con su categoría, <b>Historial (3)</b> con las últimas consultas guardadas en el navegador, el term sheet ficticio de 160 M€ cargado con un clic y la ficha generada (partes, pricing con ratchet, covenants con su test, 8 puntos de negociación priorizados y datos no especificados). Insignia de modo visible: <code>mock</code></sub>
 </p>
 
 <p align="center">
@@ -205,7 +205,7 @@ prompts/01_term_sheet_analyst.md
 **`GET /health`**
 
 ```json
-{"status": "ok", "servicio": "cib-ai-assistants", "version": "1.0.0", "modo": "ollama", "modelo": "llama3.2:3b", "asistentes": 4}
+{"status": "ok", "servicio": "cib-ai-assistants", "version": "1.1.0", "modo": "ollama", "modelo": "llama3.2:3b", "asistentes": 4}
 ```
 
 **`POST /api/v1/ejecutar`**
@@ -224,6 +224,7 @@ Invoke-RestMethod -Method Post http://localhost:8002/api/v1/ejecutar -ContentTyp
   "fallback": false,
   "aviso": null,
   "pii_redactada": {"email": 1},
+  "entrada_redactada": "RFP de cash pooling. Contacto: [REDACTADO]",
   "respuesta_markdown": "## Propuesta de respuesta al RFP\n…",
   "duracion_ms": 14273
 }
@@ -246,7 +247,16 @@ Variables: `APP_MODE` (`ollama` \| `mock`), `OLLAMA_BASE_URL`, `OLLAMA_MODEL` (`
 - **«Cargar Ejemplo Real CIB»:** rellena el documento de ejemplo del asistente activo.
 - **Resultado** en Markdown renderizado y **saneado** (marked + DOMPurify), con insignias de modo
   (`ollama` azul / `mock` ámbar), *fallback*, PII redactada y duración.
+- **Historial (N)** en la barra lateral: las últimas **20** ejecuciones correctas con asistente,
+  fecha y hora, modo y un resumen. Al pulsar una, se recuperan su asistente, su documento y su
+  resultado para revisarlo o copiarlo; **«Limpiar historial»** lo borra todo.
 - Enlaces directos por asistente: `http://localhost:8002/#cib-rfp-responder`.
+
+> **Privacidad del historial.** Vive solo en el `localStorage` de tu navegador
+> (`cib-ai-assistants:historial:v1`); el servidor no guarda historial ni registra entradas ni
+> respuestas. Además se guarda el documento **tal como lo recibió el modelo**, con emails, IBAN,
+> DNI/NIE y teléfonos ya sustituidos por `[REDACTADO]` (campo `entrada_redactada` de la API), no el
+> texto original que pegaste.
 
 ## 5. Tests (dentro de Docker)
 
@@ -254,7 +264,7 @@ Variables: `APP_MODE` (`ollama` \| `mock`), `OLLAMA_BASE_URL`, `OLLAMA_MODEL` (`
 docker compose exec assistants-ui pytest -v
 ```
 
-36 tests en menos de un segundo, **sin red ni Ollama** (el modo `ollama` se prueba con un
+37 tests en menos de un segundo, **sin red ni Ollama** (el modo `ollama` se prueba con un
 `httpx.MockTransport`):
 
 | Bloque | Qué cubre |
@@ -262,7 +272,7 @@ docker compose exec assistants-ui pytest -v
 | P | Los 4 prompts existen; secciones `Rol`, `Guardrails`, `Formato de salida` (y el resto) en orden; metadatos; G1–G6 y aviso estándar |
 | D | Un ejemplo por asistente |
 | R | Redacción de email, IBAN, DNI/NIE y teléfono; un texto financiero sin PII queda intacto |
-| A | `/health`, catálogo, ejemplos, ejecución `mock` de los 4 asistentes con contenido real, determinismo, **404**, **422** (6 casos), PII redactada antes del modelo, *fallback* si Ollama cae y llamada a Ollama con el System Prompt correcto |
+| A | `/health`, catálogo, ejemplos, ejecución `mock` de los 4 asistentes con contenido real, determinismo, **404**, **422** (6 casos), PII redactada antes del modelo, `entrada_redactada` sin PII para el historial, *fallback* si Ollama cae y llamada a Ollama con el System Prompt correcto |
 
 Trazabilidad requisito ↔ test en [SPEC §6](SPEC.md#6-trazabilidad-de-tests-teststest_assistantspy).
 
@@ -291,6 +301,7 @@ queda atado a la SPEC y a un test.
 | La memoria de Comité declara DFN/EBITDA de 2,9x | Calculó el ratio con las cifras de la propia memoria (`310 / 96 = 3,23x`) y añadió un test que lo exige | El sintetizador detecta incoherencias reales, como haría un analista de Riesgos |
 | El teléfono del pliego RFP no se redactaba cuando iba seguido de un punto | El test de PII lo detectó; ajustó la expresión para no confundirlo con importes (`120.000.000`) | PII redactada sin romper cifras financieras |
 | Los IBAN, NIF y la API key del PR de ejemplo podían reaparecer en la respuesta | Redacción antes del motor y, en el review, la clave se muestra como `"[REDACTADO]"`; un test comprueba que `sk-live` no aparece | Cero fuga de secretos en la salida |
+| El historial de consultas debía recargar el documento de entrada, pero guardarlo tal cual habría dejado IBAN o emails en el `localStorage` | Propuso que la API devolviera la entrada ya redactada (`entrada_redactada`, API 1.1.0) y que el historial guardara solo esa versión | El historial recupera el documento completo sin persistir PII en el navegador |
 | El enunciado pedía un estilo «BBVA CIB» | Mantuvo la norma del laboratorio: estilo corporativo propio, sin marcas ni logotipos reales | Proyecto publicable sin usos de marca |
 
 ### Qué no se delega en la IA
@@ -329,7 +340,7 @@ cib-ai-assistants/
 │   ├── engine.py                    Redacción de PII, modo ollama, modo mock y fallback
 │   ├── main.py                      API FastAPI (Pydantic v2)
 │   └── static/index.html            Consola web (Tailwind)
-├── tests/test_assistants.py         36 tests (prompts, PII, API)
+├── tests/test_assistants.py         37 tests (prompts, PII, API)
 ├── scripts/capturar_pantallas.py    Capturas con Playwright (herramienta de desarrollo)
 ├── docs/img/                        Capturas del README
 ├── Dockerfile                       python:3.11-slim, usuario sin privilegios, puerto 8002

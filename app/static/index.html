@@ -57,6 +57,19 @@
     <aside class="col-span-12 lg:col-span-3" aria-label="Selector de asistentes">
       <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">Asistentes (Gems / Custom GPTs)</h2>
       <nav id="lista-asistentes" class="space-y-3"></nav>
+
+      <section id="historial" class="mt-6" aria-labelledby="historial-titulo">
+        <div class="flex items-center justify-between mb-2">
+          <h2 id="historial-titulo" class="text-xs font-semibold uppercase tracking-wider text-slate-500">Historial (0)</h2>
+          <button id="btn-limpiar-historial" type="button"
+            class="text-[11px] text-slate-400 hover:text-red-600 underline-offset-2 hover:underline hidden">Limpiar historial</button>
+        </div>
+        <p id="historial-vacio" class="text-xs text-slate-400 bg-white border border-dashed border-slate-200 rounded-lg p-3">
+          Las consultas que ejecutes aparecerán aquí. Se guardan solo en este navegador.
+        </p>
+        <ol id="lista-historial" class="space-y-1.5 max-h-[420px] overflow-y-auto pr-1"></ol>
+        <p class="mt-2 text-[10.5px] text-slate-400 leading-snug">🔒 Guardado en este navegador (máx. 20). Se guarda el documento con la PII ya redactada; el servidor no conserva historial.</p>
+      </section>
       <div class="mt-5 rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-600 leading-relaxed">
         <p class="font-semibold text-navy mb-1">Guardrails comunes</p>
         <ul class="list-disc pl-4 space-y-0.5">
@@ -179,7 +192,129 @@
       "bg-emerald-50 text-emerald-700 border border-emerald-200",
       "bg-amber-50 text-amber-800 border border-amber-200",
     ];
-    const estado = { asistentes: [], ejemplos: {}, activo: null };
+    const estado = { asistentes: [], ejemplos: {}, activo: null, historialActivo: null };
+
+    // ---------------------------------------------------------------------
+    // Historial de consultas (SPEC §5.1): solo en localStorage, máx. 20.
+    // ---------------------------------------------------------------------
+    const CLAVE_HISTORIAL = "cib-ai-assistants:historial:v1";
+    const MAX_HISTORIAL = 20;
+
+    function leerHistorial() {
+      try {
+        const datos = JSON.parse(localStorage.getItem(CLAVE_HISTORIAL) || "[]");
+        if (!Array.isArray(datos)) return [];
+        // Ignora entradas corruptas o de asistentes que ya no existen.
+        const ids = new Set(estado.asistentes.map((a) => a.id));
+        return datos.filter((h) => h && typeof h.id === "string" && ids.has(h.assistant_id)
+          && typeof h.respuesta_markdown === "string" && typeof h.entrada === "string");
+      } catch {
+        return [];
+      }
+    }
+
+    function escribirHistorial(lista) {
+      let recortada = lista.slice(0, MAX_HISTORIAL);
+      while (recortada.length) {
+        try {
+          localStorage.setItem(CLAVE_HISTORIAL, JSON.stringify(recortada));
+          return;
+        } catch {
+          recortada = recortada.slice(0, -1); // sin cuota: descarta la más antigua
+        }
+      }
+      try { localStorage.removeItem(CLAVE_HISTORIAL); } catch { /* navegador sin almacenamiento */ }
+    }
+
+    function guardarEnHistorial(r) {
+      // Se guarda la entrada YA REDACTADA por la API, nunca el texto original tecleado.
+      const entrada = r.entrada_redactada || "";
+      const item = {
+        id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()) + Math.random().toString(16).slice(2),
+        timestamp: new Date().toISOString(),
+        assistant_id: r.assistant_id,
+        assistant_name: r.nombre,
+        modo: r.modo,
+        resumen_entrada: entrada.replace(/\s+/g, " ").trim().slice(0, 140),
+        entrada,
+        respuesta_markdown: r.respuesta_markdown,
+        modelo: r.modelo,
+        fallback: r.fallback,
+        aviso: r.aviso,
+        pii_redactada: r.pii_redactada || {},
+        duracion_ms: r.duracion_ms,
+      };
+      escribirHistorial([item, ...leerHistorial()]);
+      estado.historialActivo = item.id;
+      pintarHistorial();
+    }
+
+    function formatearFecha(iso) {
+      const f = new Date(iso);
+      if (isNaN(f)) return "—";
+      const hoy = new Date().toDateString() === f.toDateString();
+      const hora = f.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+      return hoy ? `Hoy, ${hora}` : `${f.toLocaleDateString("es-ES", { day: "2-digit", month: "short" })}, ${hora}`;
+    }
+
+    function pintarHistorial() {
+      const lista = leerHistorial();
+      $("historial-titulo").textContent = `Historial (${lista.length})`;
+      $("historial-vacio").classList.toggle("hidden", lista.length > 0);
+      $("btn-limpiar-historial").classList.toggle("hidden", lista.length === 0);
+      const ol = $("lista-historial");
+      ol.replaceChildren(...lista.map((h) => {
+        const asistente = estado.asistentes.find((a) => a.id === h.assistant_id);
+        const li = document.createElement("li");
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.historial = h.id;
+        b.className = "w-full text-left rounded-md border border-slate-200 bg-white px-2.5 py-2 hover:border-azul transition" +
+          (estado.historialActivo === h.id ? " tarjeta-activa" : "");
+        b.innerHTML = `
+          <div class="flex items-center gap-2">
+            <span class="text-base leading-none"></span>
+            <span class="font-medium text-[12px] text-navy truncate flex-1"></span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-semibold"></span>
+          </div>
+          <p class="text-[10.5px] text-slate-500 mt-1"></p>
+          <p class="text-[10.5px] text-slate-400 truncate font-mono"></p>`;
+        const spans = b.querySelectorAll("span");
+        const ps = b.querySelectorAll("p");
+        spans[0].textContent = asistente?.icono || "🤖";
+        spans[1].textContent = h.assistant_name;
+        spans[2].textContent = h.modo + (h.fallback ? "*" : "");
+        spans[2].className += h.modo === "ollama" ? " bg-azul text-white" : " bg-ambar text-navy";
+        ps[0].textContent = formatearFecha(h.timestamp);
+        ps[1].textContent = h.resumen_entrada || "—";
+        b.title = `${h.assistant_name} · ${new Date(h.timestamp).toLocaleString("es-ES")}`;
+        b.addEventListener("click", () => abrirDelHistorial(h.id));
+        li.appendChild(b);
+        return li;
+      }));
+    }
+
+    function abrirDelHistorial(id) {
+      const h = leerHistorial().find((x) => x.id === id);
+      if (!h) { pintarHistorial(); return; }
+      seleccionar(h.assistant_id);
+      $("entrada").value = h.entrada;
+      $("ejemplo-titulo").textContent = `Consulta del historial · ${new Date(h.timestamp).toLocaleString("es-ES")} (PII redactada)`;
+      actualizarContador();
+      estado.historialActivo = h.id;
+      pintarHistorial();
+      pintarResultado({
+        modo: h.modo, fallback: h.fallback, modelo: h.modelo, aviso: h.aviso,
+        pii_redactada: h.pii_redactada, duracion_ms: h.duracion_ms, respuesta_markdown: h.respuesta_markdown,
+      });
+    }
+
+    function limpiarHistorial() {
+      if (!confirm("¿Borrar todas las consultas del historial de este navegador?")) return;
+      try { localStorage.removeItem(CLAVE_HISTORIAL); } catch { /* sin almacenamiento */ }
+      estado.historialActivo = null;
+      pintarHistorial();
+    }
     const $ = (id) => document.getElementById(id);
 
     async function getJSON(url, opciones) {
@@ -233,7 +368,9 @@
       actualizarContador();
       $("panel-resultado").classList.add("hidden");
       $("panel-error").classList.add("hidden");
+      estado.historialActivo = null;
       pintarLista();
+      pintarHistorial();
       history.replaceState(null, "", "#" + id);
     }
 
@@ -299,6 +436,7 @@
           body: JSON.stringify({ assistant_id: estado.activo.id, user_input: entrada }),
         });
         pintarResultado(r);
+        guardarEnHistorial(r);
       } catch (err) {
         $("panel-error").textContent = "No se pudo ejecutar el asistente. " + err.message;
         $("panel-error").classList.remove("hidden");
@@ -333,6 +471,7 @@
         ]);
         estado.asistentes = asist.asistentes;
         ejem.ejemplos.forEach((e) => { estado.ejemplos[e.assistant_id] = e; });
+        pintarHistorial();
         const inicial = location.hash.slice(1);
         seleccionar(estado.asistentes.some((a) => a.id === inicial) ? inicial : estado.asistentes[0].id);
       } catch (err) {
@@ -345,6 +484,7 @@
     $("btn-ejemplo").addEventListener("click", cargarEjemplo);
     $("btn-ejecutar").addEventListener("click", ejecutar);
     $("btn-copiar").addEventListener("click", copiarPrompt);
+    $("btn-limpiar-historial").addEventListener("click", limpiarHistorial);
     $("btn-cerrar").addEventListener("click", cerrarModal);
     $("modal-fondo").addEventListener("click", cerrarModal);
     $("entrada").addEventListener("input", actualizarContador);

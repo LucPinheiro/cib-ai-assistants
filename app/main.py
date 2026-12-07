@@ -60,6 +60,7 @@ class RespuestaEjecutar(BaseModel):
     fallback: bool = Field(description="True si se configuró ollama pero no respondió y se usó mock")
     aviso: str | None = None
     pii_redactada: dict[str, int] = Field(description="Recuento de PII redactada por tipo (nunca los valores)")
+    entrada_redactada: str = Field(description="Entrada con la PII sustituida por [REDACTADO]; la consola la guarda en su historial")
     respuesta_markdown: str
     duracion_ms: int
 
@@ -115,6 +116,7 @@ def ejecutar(peticion: PeticionEjecutar) -> RespuestaEjecutar:
         fallback=resultado.fallback,
         aviso=resultado.aviso,
         pii_redactada=resultado.pii_redactada,
+        entrada_redactada=resultado.entrada_redactada,
         respuesta_markdown=resultado.respuesta_markdown,
         duracion_ms=resultado.duracion_ms,
     )

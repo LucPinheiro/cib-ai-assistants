@@ -93,6 +93,7 @@ class Resultado:
     fallback: bool = False
     aviso: str | None = None
     pii_redactada: dict[str, int] = field(default_factory=dict)
+    entrada_redactada: str = ""
     duracion_ms: int = 0
 
 
@@ -124,6 +125,7 @@ def ejecutar(asistente: Asistente, user_input: str) -> Resultado:
     resultado.fallback = fallback
     resultado.aviso = aviso
     resultado.pii_redactada = pii
+    resultado.entrada_redactada = texto
     resultado.duracion_ms = int((time.perf_counter() - inicio) * 1000)
     return resultado
 

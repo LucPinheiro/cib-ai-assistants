@@ -45,6 +45,9 @@ Usa el comando `/spec-change` para guiar este flujo.
 - **Un fallo de Ollama nunca es un 5xx:** se responde en `mock` con `fallback=true` y `aviso`.
 - **El modo `mock` es determinista y sin red:** misma entrada → misma salida. Las reglas de
   extracción viven en `app/engine.py`, no en la UI.
+- **Historial solo en el navegador (SPEC §5.1):** `localStorage`, máx. 20 entradas, y siempre con
+  `entrada_redactada` de la API, nunca el texto original. No añadas persistencia de historial en el
+  servidor.
 - **La UI no aplica reglas:** renderiza Markdown saneado (marked + DOMPurify) y muestra lo que da la
   API. No uses `innerHTML` con datos sin sanear.
 - **Datos ficticios:** empresas, bancos y personas de `data/ejemplos_cib.json` son inventados. No

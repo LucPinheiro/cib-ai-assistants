@@ -7,8 +7,8 @@
 | Campo | Valor |
 |---|---|
 | Servicio | `cib-ai-assistants` |
-| Versión de la spec | `1.0.0` |
-| Versión de la API | `1.0.0` (`app/__init__.py`) |
+| Versión de la spec | `1.1.0` |
+| Versión de la API | `1.1.0` (`app/__init__.py`) |
 | Ámbito | Prueba de Concepto (no productivo). Proyecto personal, no afiliado a ninguna entidad financiera ni basado en información interna. Todos los documentos de ejemplo son **ficticios**. |
 | Stack | Python 3.11, FastAPI, Pydantic v2, Uvicorn, HTTPX, pytest · Ollama (`llama3.2:3b`) · Tailwind CSS (CDN) |
 | Puerto | `8002` |
@@ -16,6 +16,7 @@
 ### Historial de cambios
 | Versión | Cambio |
 |---|---|
+| 1.1.0 | **Historial de consultas** en la consola (§5.1), guardado solo en el `localStorage` del navegador (máx. 20). La respuesta de `/api/v1/ejecutar` añade `entrada_redactada` (§4.1) para que el historial guarde el documento **ya sin PII**. Se retira de la cabecera de la consola el texto de plataformas y modo. API `1.1.0`. |
 | 1.0.0 | Versión inicial: 4 asistentes con prompts versionados en Markdown, API FastAPI, modo dual `ollama` / `mock`, redacción de PII previa al modelo y consola web en el puerto 8002. |
 
 ---
@@ -187,6 +188,7 @@ Respuesta **200**:
   "fallback": true,
   "aviso": "Ollama no disponible (ConnectError). Respuesta generada en modo mock.",
   "pii_redactada": {"email": 1},
+  "entrada_redactada": "Acreditado: … Contacto: [REDACTADO]",
   "respuesta_markdown": "## Ficha del Term Sheet\n…",
   "duracion_ms": 12
 }
@@ -195,6 +197,8 @@ Respuesta **200**:
 - `modo`: el motor que generó **esta** respuesta (`ollama` o `mock`).
 - `modo_configurado`: el valor de `APP_MODE`.
 - `fallback`: `true` si se configuró `ollama` pero no respondió y se usó `mock`.
+- `entrada_redactada`: la entrada recortada y con la PII sustituida por `[REDACTADO]`, exactamente
+  lo que recibió el motor. La consola la usa para el historial (§5.1); nunca contiene PII detectada.
 
 ### 4.2 Modos de ejecución (`app/engine.py`)
 
@@ -247,6 +251,31 @@ Interfaz corporativa propia (Tailwind vía CDN, paleta azul marino `#0B1F3A`, az
   PII redactada y duración.
 - La UI no aplica reglas de negocio ni de redacción: todo lo hace la API.
 
+### 5.1 Historial de consultas
+
+Permite revisar ejecuciones anteriores sin perderlas al cambiar de asistente.
+
+- **Dónde:** en la barra lateral, debajo de los asistentes, con el título **«Historial (N)»**.
+- **Cuándo se guarda:** solo tras una respuesta **200** de `POST /api/v1/ejecutar`. Los errores no se guardan.
+- **Almacenamiento:** `localStorage` del navegador, clave `cib-ai-assistants:historial:v1`, lista
+  ordenada de la más reciente a la más antigua, **máximo 20** entradas (la 21.ª expulsa la más antigua).
+  Si el navegador no tiene cuota, se descartan las más antiguas hasta que quepa; si aun así no cabe,
+  la consola sigue funcionando sin historial.
+- **Cada entrada:** `id`, `timestamp` (ISO 8601), `assistant_id`, `assistant_name`, `modo`
+  (`ollama` / `mock`), `resumen_entrada` (primeros 140 caracteres), `entrada` y
+  `respuesta_markdown`, más `modelo`, `fallback`, `aviso`, `pii_redactada` y `duracion_ms` para
+  volver a pintar el resultado tal cual.
+- **Privacidad bancaria:** el historial guarda `entrada_redactada` (devuelta por la API), **nunca el
+  texto original tecleado**, de modo que la PII detectada no persiste en el navegador. Los datos
+  viven solo en el navegador del usuario: el servidor no guarda historial ni registra entradas ni
+  respuestas en logs.
+- **Lista:** icono y nombre del asistente, fecha y hora, insignia de modo y el resumen de la entrada.
+  Los textos se pintan con `textContent` (sin HTML).
+- **Al pulsar una entrada:** se selecciona su asistente y se cargan su documento (redactado) y su
+  resultado en el panel principal, indicando que procede del historial.
+- **«Limpiar historial»:** botón discreto que, tras confirmación, borra la clave de `localStorage`.
+- Entradas corruptas o con un `assistant_id` que ya no existe se ignoran al cargar.
+
 ---
 
 ## 6. Trazabilidad de tests (`tests/test_assistants.py`)
@@ -270,7 +299,8 @@ Interfaz corporativa propia (Tailwind vía CDN, paleta azul marino `#0B1F3A`, az
 | A8 | La PII se redacta antes del motor y se informa en `pii_redactada` | `test_a8_pii_redactada_en_api` |
 | A9 | `ollama` caído → 200 en `mock` con `fallback=true` | `test_a9_fallback_si_ollama_no_responde` |
 | A10 | `ollama` disponible → usa la respuesta del modelo con el System Prompt correcto | `test_a10_modo_ollama_con_transporte_simulado` |
-| A11 | `GET /` sirve la consola | `test_a11_consola_web` |
+| A11 | `GET /` sirve la consola (incluye el panel «Historial» y «Limpiar historial») | `test_a11_consola_web` |
+| A12 | La respuesta incluye `entrada_redactada` sin PII (lo que guarda el historial) | `test_a12_entrada_redactada_para_historial` |
 
 Los tests no necesitan red ni Ollama: el modo `ollama` se prueba con un transporte HTTPX simulado.
 

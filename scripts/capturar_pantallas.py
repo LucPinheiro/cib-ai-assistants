@@ -28,12 +28,19 @@ def capturar(url: str) -> None:
         navegador = p.chromium.launch()
         pagina = navegador.new_page(viewport=VIEWPORT, device_scale_factor=1, locale="es-ES")
 
-        # 1) Consola: selector de los 4 asistentes + análisis del term sheet de ejemplo.
-        pagina.goto(f"{url}/#term-sheet-analyst", wait_until="networkidle")
+        # 1) Consola: selector de los 4 asistentes, historial y análisis del term sheet de ejemplo.
+        pagina.goto(url, wait_until="networkidle")
         pagina.wait_for_selector("#lista-asistentes button[data-id]")
-        pagina.click("#btn-ejemplo")
-        pagina.click("#btn-ejecutar")
-        pagina.wait_for_selector("#panel-resultado:not(.hidden)", timeout=TIMEOUT_EJECUCION_MS)
+        pagina.evaluate("localStorage.removeItem('cib-ai-assistants:historial:v1')")
+        for assistant_id in ("cib-rfp-responder", "credit-committee-summarizer", "term-sheet-analyst"):
+            pagina.click(f'#lista-asistentes button[data-id="{assistant_id}"]')
+            pagina.click("#btn-ejemplo")
+            pagina.click("#btn-ejecutar")
+            pagina.wait_for_function(
+                "!document.querySelector('#btn-ejecutar').disabled"
+                " && !document.querySelector('#panel-resultado').classList.contains('hidden')",
+                timeout=TIMEOUT_EJECUCION_MS,
+            )
         pagina.evaluate("window.scrollTo(0, 0)")
         pagina.wait_for_timeout(400)
         pagina.screenshot(path=DIR_SALIDA / "consola-asistentes.png", full_page=True)

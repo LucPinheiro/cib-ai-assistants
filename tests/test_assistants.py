@@ -269,5 +269,15 @@ def test_a11_consola_web(client: TestClient):
     r = client.get("/")
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
-    for texto in ("Ver / Copiar System Prompt", "Cargar Ejemplo Real CIB", "/api/v1/ejecutar"):
+    for texto in ("Ver / Copiar System Prompt", "Cargar Ejemplo Real CIB", "/api/v1/ejecutar", "Historial (", "Limpiar historial", "localStorage"):
         assert texto in r.text
+
+
+def test_a12_entrada_redactada_para_historial(client: TestClient):
+    texto = "  Memoria de crédito de 10 M€. Contacto: ana@empresa.example · IBAN ES91 2100 0418 4502 0005 1332  "
+    datos = _ejecutar(client, "credit-committee-summarizer", texto).json()
+    entrada = datos["entrada_redactada"]
+    assert entrada.startswith("Memoria de crédito de 10 M€.") and entrada == entrada.strip()
+    assert "ana@empresa.example" not in entrada and "ES91" not in entrada
+    assert entrada.count("[REDACTADO]") == 2
+    assert datos["pii_redactada"] == {"email": 1, "iban": 1}
