@@ -16,7 +16,7 @@
 ### Historial de cambios
 | Versión | Cambio |
 |---|---|
-| 1.2.0 | **Búsqueda y filtros del historial** (§5.1.1): texto libre, chips por asistente y por modo, contador `k de N` y mensaje sin coincidencias. Se quitan del panel de resultado las insignias de modo (`modo: ollama`) y de modelo (`llama3.2:3b`). Solo interfaz: la API no cambia (`1.1.0`). |
+| 1.2.0 | **Búsqueda y filtros del historial** (§5.1.1): texto libre, chips por asistente y por modo, contador `k de N` y mensaje sin coincidencias. Se quitan del panel de resultado las insignias de modo (`modo: ollama`) y de modelo (`llama3.2:3b`), y de cada consulta del historial su etiqueta de modo (`mock` / `ollama`). Solo interfaz: la API no cambia (`1.1.0`). |
 | 1.1.0 | **Historial de consultas** en la consola (§5.1), guardado solo en el `localStorage` del navegador (máx. 20). La respuesta de `/api/v1/ejecutar` añade `entrada_redactada` (§4.1) para que el historial guarde el documento **ya sin PII**. Se retira de la cabecera de la consola el texto de plataformas y modo. API `1.1.0`. |
 | 1.0.0 | Versión inicial: 4 asistentes con prompts versionados en Markdown, API FastAPI, modo dual `ollama` / `mock`, redacción de PII previa al modelo y consola web en el puerto 8002. |
 
@@ -271,7 +271,8 @@ Permite revisar ejecuciones anteriores sin perderlas al cambiar de asistente.
   texto original tecleado**, de modo que la PII detectada no persiste en el navegador. Los datos
   viven solo en el navegador del usuario: el servidor no guarda historial ni registra entradas ni
   respuestas en logs.
-- **Lista:** icono y nombre del asistente, fecha y hora, insignia de modo y el resumen de la entrada.
+- **Lista:** icono y nombre del asistente, fecha y hora y el resumen de la entrada (sin etiqueta de
+  modo: el modo se guarda y solo se usa para el filtro de §5.1.1).
   Los textos se pintan con `textContent` (sin HTML).
 - **Al pulsar una entrada:** se selecciona su asistente y se cargan su documento (redactado) y su
   resultado en el panel principal, indicando que procede del historial.

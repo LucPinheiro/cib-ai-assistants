@@ -341,7 +341,6 @@
           <div class="flex items-center gap-2">
             <span class="text-base leading-none"></span>
             <span class="font-medium text-[12px] text-navy truncate flex-1"></span>
-            <span class="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-semibold"></span>
           </div>
           <p class="text-[10.5px] text-slate-500 mt-1"></p>
           <p class="text-[10.5px] text-slate-400 truncate font-mono"></p>`;
@@ -349,8 +348,6 @@
         const ps = b.querySelectorAll("p");
         spans[0].textContent = asistente?.icono || "🤖";
         spans[1].textContent = h.assistant_name;
-        spans[2].textContent = h.modo + (h.fallback ? "*" : "");
-        spans[2].className += h.modo === "ollama" ? " bg-azul text-white" : " bg-ambar text-navy";
         ps[0].textContent = formatearFecha(h.timestamp);
         ps[1].textContent = h.resumen_entrada || "—";
         b.title = `${h.assistant_name} · ${new Date(h.timestamp).toLocaleString("es-ES")}`;

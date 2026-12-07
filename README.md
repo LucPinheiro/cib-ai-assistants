@@ -249,7 +249,7 @@ Variables: `APP_MODE` (`ollama` \| `mock`), `OLLAMA_BASE_URL`, `OLLAMA_MODEL` (`
   la duración y el aviso de *fallback* si Ollama no respondió. El modo y el modelo no se muestran en
   el resultado (siguen en la API).
 - **Historial (N)** en la barra lateral: las últimas **20** ejecuciones correctas con asistente,
-  fecha y hora, modo y un resumen. Al pulsar una, se recuperan su asistente, su documento y su
+  fecha y hora y un resumen. Al pulsar una, se recuperan su asistente, su documento y su
   resultado para revisarlo o copiarlo; **«Limpiar historial»** lo borra todo.
 - **Buscador y filtros del historial** (en tiempo real, en el navegador): texto libre en la
   entrada, la respuesta y el nombre del asistente (sin distinguir mayúsculas ni tildes; `×` o `Esc`
