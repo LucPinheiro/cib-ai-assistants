@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app import __version__, engine
@@ -34,7 +36,13 @@ app = FastAPI(
         "Proyecto personal con documentos ficticios."
     ),
     lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
 )
+app.mount("/static", StaticFiles(directory=DIR_STATIC), name="static")
+
+URL_LOGO = "/static/logo.svg"
+URL_FAVICON = "/static/favicon.svg"
 
 
 # ---------------------------------------------------------------------------
@@ -73,6 +81,34 @@ class RespuestaEjecutar(BaseModel):
 @app.get("/", include_in_schema=False)
 def consola() -> FileResponse:
     return FileResponse(DIR_STATIC / "index.html", media_type="text/html")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(DIR_STATIC / "favicon.ico", media_type="image/x-icon")
+
+
+@app.get("/docs", include_in_schema=False)
+def documentacion_swagger() -> HTMLResponse:
+    return get_swagger_ui_html(openapi_url=app.openapi_url, title=f"{app.title} · API", swagger_favicon_url=URL_FAVICON)
+
+
+@app.get("/redoc", include_in_schema=False)
+def documentacion_redoc() -> HTMLResponse:
+    return get_redoc_html(openapi_url=app.openapi_url, title=f"{app.title} · ReDoc", redoc_favicon_url=URL_FAVICON)
+
+
+def _openapi_con_logo() -> dict:
+    if app.openapi_schema is None:
+        from fastapi.openapi.utils import get_openapi
+
+        esquema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+        esquema["info"]["x-logo"] = {"url": URL_LOGO, "altText": "CIB AI Assistants"}
+        app.openapi_schema = esquema
+    return app.openapi_schema
+
+
+app.openapi = _openapi_con_logo
 
 
 @app.get("/health")

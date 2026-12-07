@@ -42,6 +42,10 @@ Usa el comando `/spec-change` para guiar este flujo.
   mensaje `user`; el System Prompt va siempre en el mensaje `system`. No concatenes la entrada en
   el System Prompt.
 - **Sin asesoramiento vinculante:** si el modelo omite el aviso estándar, lo añade el código.
+- **La aritmética de covenants no se delega en el modelo (SPEC §4.4):** ratios, headroom y estados
+  los calcula `app/covenants.py`; en `ollama` se envían como «cálculos verificados» y la respuesta
+  lleva siempre el anexo con la tabla del código. Umbral de alerta: headroom < 15 % (estricto). No
+  cambies umbrales ni reglas sin pasar por la SPEC.
 - **Un fallo de Ollama nunca es un 5xx:** se responde en `mock` con `fallback=true` y `aviso`.
 - **El modo `mock` es determinista y sin red:** misma entrada → misma salida. Las reglas de
   extracción viven en `app/engine.py`, no en la UI.

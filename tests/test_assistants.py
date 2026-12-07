@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import engine
+from app import covenants, engine
 from app.main import MAX_CARACTERES, app
 from app.prompt_loader import (
     AVISO_ESTANDAR,
@@ -31,7 +31,7 @@ ENCABEZADO_SALIDA = {
     "term-sheet-analyst": "## Ficha del Term Sheet",
     "credit-committee-summarizer": "## Ficha Ejecutiva para Comité de Crédito",
     "cib-rfp-responder": "## Propuesta de respuesta al RFP",
-    "spec-first-tech-copilot": "## Code Review Spec-First",
+    "financial-covenant-analyst": "## Seguimiento de Covenants",
 }
 
 
@@ -180,9 +180,8 @@ def test_a4b_contenido_mock_relevante(client: TestClient):
     assert "≤ 3,75x" in ts and "Equity cure" in ts and "120.000.000 EUR" in ts
     comite = _ejecutar(client, "credit-committee-summarizer", ejemplos["credit-committee-summarizer"].contenido).json()
     assert "3,23x" in comite["respuesta_markdown"]  # incoherencia 310 / 96 frente a 2,9x declarado
-    copiloto = _ejecutar(client, "spec-first-tech-copilot", ejemplos["spec-first-tech-copilot"].contenido).json()
-    md = copiloto["respuesta_markdown"]
-    assert "Bloquear merge" in md and "Inyección SQL" in md and "sk-live" not in md
+    rfp = _ejecutar(client, "cib-rfp-responder", ejemplos["cib-rfp-responder"].contenido).json()["respuesta_markdown"]
+    assert "greenwashing" in rfp and "ISO 20022" in rfp
 
 
 def test_a5_mock_determinista(client: TestClient):
@@ -274,6 +273,19 @@ def test_a11_consola_web(client: TestClient):
         assert texto in r.text
 
 
+def test_a15_logomarca_y_favicon(client: TestClient):
+    ico = client.get("/favicon.ico")
+    assert ico.status_code == 200 and ico.headers["content-type"] == "image/x-icon"
+    assert ico.content[:4] == bytes([0, 0, 1, 0])
+    logo = client.get("/static/logo.svg")
+    assert logo.status_code == 200 and "image/svg+xml" in logo.headers["content-type"]
+    assert client.get("/static/apple-touch-icon.png").status_code == 200
+    assert "/static/favicon.svg" in client.get("/docs").text
+    assert client.get("/openapi.json").json()["info"]["x-logo"]["url"] == "/static/logo.svg"
+    consola = client.get("/").text
+    assert 'rel="icon"' in consola and "/static/logo.svg" in consola
+
+
 def test_a12_entrada_redactada_para_historial(client: TestClient):
     texto = "  Memoria de crédito de 10 M€. Contacto: ana@empresa.example · IBAN ES91 2100 0418 4502 0005 1332  "
     datos = _ejecutar(client, "credit-committee-summarizer", texto).json()
@@ -282,3 +294,121 @@ def test_a12_entrada_redactada_para_historial(client: TestClient):
     assert "ana@empresa.example" not in entrada and "ES91" not in entrada
     assert entrada.count("[REDACTADO]") == 2
     assert datos["pii_redactada"] == {"email": 1, "iban": 1}
+
+
+def test_a13_copiloto_retirado_404(client: TestClient):
+    r = _ejecutar(client, "spec-first-tech-copilot", "def f(): pass")
+    assert r.status_code == 404
+
+
+def test_a14_ollama_recibe_calculos_verificados(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("APP_MODE", "ollama")
+    recibido: dict = {}
+
+    def ollama(request: httpx.Request) -> httpx.Response:
+        recibido["cuerpo"] = json.loads(request.content)
+        # El modelo se equivoca a propósito: el anexo debe dejar visibles las cifras correctas.
+        contenido = "## Seguimiento de Covenants\nApalancamiento 3,10x: CUMPLE.\n\n> " + AVISO_ESTANDAR
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": contenido}})
+
+    monkeypatch.setattr(engine, "_transporte_ollama", httpx.MockTransport(ollama))
+    datos = _ejecutar(client, ID_COV, cargar_ejemplos()[ID_COV].contenido).json()
+    assert datos["modo"] == "ollama"
+    usuario = recibido["cuerpo"]["messages"][1]["content"]
+    assert "CÁLCULOS VERIFICADOS POR EL SISTEMA" in usuario and "| 3,84x |" in usuario
+    md = datos["respuesta_markdown"]
+    assert "### Anexo · Cálculos verificados por el sistema" in md
+    assert "🔴 INCUMPLIMIENTO" in md and "| 1,59x |" in md
+    assert md.count("No constituye asesoramiento") == 1 and md.rstrip().endswith(AVISO_ESTANDAR)
+
+
+# ---------------------------------------------------------------------------
+# C · Cálculo determinista de covenants (SPEC §4.4)
+# ---------------------------------------------------------------------------
+
+ID_COV = "financial-covenant-analyst"
+
+
+def _doc(magnitudes: str, covenants_txt: str) -> str:
+    return f"Acreditado: Prueba, S.A.\n{magnitudes}\nCOVENANTS\n{covenants_txt}"
+
+
+def test_c1_extraccion_magnitudes_y_covenants():
+    texto = cargar_ejemplos()[ID_COV].contenido
+    mags = covenants.extraer_magnitudes(texto)
+    assert mags["ebitda"].valor == pytest.approx(78.5) and mags["ebitda"].anterior == pytest.approx(84.1)
+    assert mags["dfn"].valor == pytest.approx(301.2)
+    assert mags["ventas"].valor == pytest.approx(1248.6)
+    assert mags["gastos_financieros"].valor == pytest.approx(21.8)
+    covs = covenants.extraer_covenants(texto)
+    assert [(c.numerador, c.denominador, c.op, c.limite) for c in covs] == [
+        ("dfn", "ebitda", "max", 4.0),
+        ("ebitda", "gastos_financieros", "min", 3.5),
+        ("dfn", "fondos_propios", "max", 1.5),
+        ("caja", None, "min", 25.0),
+    ]
+    # Importes en euros se convierten a M€.
+    m = covenants.extraer_magnitudes("EBITDA: 78.500.000 €")
+    assert m["ebitda"].valor == pytest.approx(78.5)
+
+
+def test_c2_ratios_y_estados_del_ejemplo():
+    _, evs = covenants.evaluar(cargar_ejemplos()[ID_COV].contenido)
+    apal, cob, solv, liq = evs
+    assert apal.valor == pytest.approx(301.2 / 78.5) and apal.headroom == pytest.approx((4 - 301.2 / 78.5) / 4)
+    assert apal.estado == covenants.ALERTA and apal.anterior == pytest.approx(288.0 / 84.1)
+    assert cob.valor == pytest.approx(78.5 / 21.8) and cob.estado == covenants.ALERTA
+    assert solv.valor == pytest.approx(301.2 / 190.0) and solv.estado == covenants.INCUMPLIMIENTO
+    assert liq.valor == pytest.approx(46.3) and liq.estado == covenants.CUMPLE
+
+
+@pytest.mark.parametrize(
+    "dfn, estado",
+    [
+        ("340,0", covenants.CUMPLE),  # 340/100 = 3,40x → headroom 15,0 % exacto
+        ("340,1", covenants.ALERTA),  # headroom 14,975 %
+        ("400,0", covenants.ALERTA),  # valor = límite: no incumple, headroom 0 %
+    ],
+    ids=["headroom-15-exacto", "justo-por-debajo", "igual-al-limite"],
+)
+def test_c3_umbral_headroom_15(dfn: str, estado: str):
+    _, (ev,) = covenants.evaluar(_doc(f"EBITDA: 100,0 M€\nDeuda Financiera Neta: {dfn} M€", "DFN / EBITDA ≤ 4,00x"))
+    assert ev.estado == estado
+
+
+def test_c4_incumplimientos():
+    texto = _doc(
+        "EBITDA: 50,0 M€\nDeuda Financiera Neta: 210,0 M€\nGastos Financieros Netos: 20,0 M€\nCaja: 9,0 M€",
+        "DFN / EBITDA ≤ 4,00x\nEBITDA / Gastos Financieros Netos ≥ 3,00x\nCaja mínima ≥ 10,0 M€",
+    )
+    _, evs = covenants.evaluar(texto)
+    assert [ev.estado for ev in evs] == [covenants.INCUMPLIMIENTO] * 3
+    assert evs[0].headroom == pytest.approx(-0.05) and evs[1].headroom == pytest.approx(-1 / 6)
+
+
+def test_c5_casos_borde():
+    _, (ev,) = covenants.evaluar(_doc("EBITDA: -5,0 M€\nDeuda Financiera Neta: 100,0 M€", "DFN / EBITDA ≤ 4,00x"))
+    assert ev.estado == covenants.INCUMPLIMIENTO and "EBITDA ≤ 0" in ev.motivo
+    _, (ev,) = covenants.evaluar(_doc("EBITDA: 50,0 M€\nGastos Financieros Netos: 0 M€", "EBITDA / Gastos Financieros Netos ≥ 3,00x"))
+    assert ev.estado == covenants.CUMPLE
+    _, (ev,) = covenants.evaluar(_doc("EBITDA: 50,0 M€", "DFN / EBITDA ≤ 4,00x"))
+    assert ev.estado == covenants.NO_CALCULABLE and "Deuda Financiera Neta" in ev.motivo
+
+
+def test_c6_holgura():
+    _, (apal, cob) = covenants.evaluar(
+        _doc("EBITDA: 40,0 M€\nDeuda Financiera Neta: 110,0 M€\nGastos Financieros Netos: 8,0 M€",
+             "DFN / EBITDA ≤ 3,00x\nEBITDA / Gastos Financieros Netos ≥ 4,00x")
+    )
+    assert "caer 3,3 M€ (8,3 %) hasta 36,7 M€" in apal.holgura[0] and "subir 10,0 M€" in apal.holgura[0]
+    assert "caer 8,0 M€ (20,0 %) hasta 32,0 M€" in cob.holgura[0]
+
+
+def test_c7_mock_covenants_contenido(client: TestClient):
+    datos = _ejecutar(client, ID_COV, cargar_ejemplos()[ID_COV].contenido).json()
+    md = datos["respuesta_markdown"]
+    assert "| Apalancamiento | 301,2 / 78,5 | ≤ 4,00x | 3,84x | 3,42x | 4,1 % | 🟠 ALERTA |" in md
+    assert "🔴 INCUMPLIMIENTO" in md and "1 incumplimiento(s) · 2 alerta(s) · 1 cumple(n)" in md
+    assert "la afirmación no se sostiene" in md
+    assert datos["pii_redactada"] == {"email": 1, "telefono": 1}
+    assert "vega-distribucion.example" not in md

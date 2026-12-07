@@ -6,8 +6,9 @@ Requiere la consola levantada y Playwright instalado en un entorno aparte, no en
     python -m playwright install chromium
     python scripts/capturar_pantallas.py            # o: --url http://localhost:8002
 
-Las capturas del README se generan con el servicio en modo mock (salida determinista y
-reproducible): `$env:APP_MODE="mock"; docker compose up -d`. La insignia de modo queda visible.
+Las capturas del README se generan con el servicio en modo ollama (el modo por defecto de
+`docker compose up -d`) con `llama3.2:3b`: el historial muestra consultas de los 4 asistentes
+bancarios y el resultado visible es el del Analista de Ratios y Covenants.
 """
 
 from __future__ import annotations
@@ -28,11 +29,11 @@ def capturar(url: str) -> None:
         navegador = p.chromium.launch()
         pagina = navegador.new_page(viewport=VIEWPORT, device_scale_factor=1, locale="es-ES")
 
-        # 1) Consola: selector de los 4 asistentes, historial y análisis del term sheet de ejemplo.
-        pagina.goto(url, wait_until="networkidle")
+        # 1) Consola: los 4 asistentes ejecutados (historial) y el seguimiento de covenants visible.
+        pagina.goto(url, wait_until="load", timeout=90_000)
         pagina.wait_for_selector("#lista-asistentes button[data-id]")
         pagina.evaluate("localStorage.removeItem('cib-ai-assistants:historial:v1')")
-        for assistant_id in ("cib-rfp-responder", "credit-committee-summarizer", "term-sheet-analyst"):
+        for assistant_id in ("cib-rfp-responder", "credit-committee-summarizer", "term-sheet-analyst", "financial-covenant-analyst"):
             pagina.click(f'#lista-asistentes button[data-id="{assistant_id}"]')
             pagina.click("#btn-ejemplo")
             pagina.click("#btn-ejecutar")

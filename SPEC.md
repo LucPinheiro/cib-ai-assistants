@@ -7,8 +7,8 @@
 | Campo | Valor |
 |---|---|
 | Servicio | `cib-ai-assistants` |
-| Versión de la spec | `1.2.0` |
-| Versión de la API | `1.1.0` (`app/__init__.py`) |
+| Versión de la spec | `2.0.0` |
+| Versión de la API | `2.0.0` (`app/__init__.py`) |
 | Ámbito | Prueba de Concepto (no productivo). Proyecto personal, no afiliado a ninguna entidad financiera ni basado en información interna. Todos los documentos de ejemplo son **ficticios**. |
 | Stack | Python 3.11, FastAPI, Pydantic v2, Uvicorn, HTTPX, pytest · Ollama (`llama3.2:3b`) · Tailwind CSS (CDN) |
 | Puerto | `8002` |
@@ -16,6 +16,7 @@
 ### Historial de cambios
 | Versión | Cambio |
 |---|---|
+| 2.0.0 | **Cambio incompatible del catálogo:** se retira el asistente técnico `spec-first-tech-copilot` y se sustituye por **`financial-covenant-analyst`** (Analista de Ratios y Covenants, §2.1). Los ratios, el *headroom* y el estado de cada covenant los **calcula el código** (§4.4) y se pasan al modelo como datos verificados. Nuevo ejemplo: informe trimestral de una empresa corporativa. Chips del historial: `Covenants` en lugar de `Spec-First`. `docker-compose.yml` fija `APP_MODE=${APP_MODE:-ollama}` y `OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2:3b}`. Las capturas del README se generan en modo `ollama`. Logomarca propia y favicon en la consola, `/favicon.ico`, `/docs` y `/redoc` (§5). API `2.0.0`. |
 | 1.2.0 | **Búsqueda y filtros del historial** (§5.1.1): texto libre, chips por asistente y por modo, contador `k de N` y mensaje sin coincidencias. Se quitan del panel de resultado las insignias de modo (`modo: ollama`) y de modelo (`llama3.2:3b`), y de cada consulta del historial su etiqueta de modo (`mock` / `ollama`). Solo interfaz: la API no cambia (`1.1.0`). |
 | 1.1.0 | **Historial de consultas** en la consola (§5.1), guardado solo en el `localStorage` del navegador (máx. 20). La respuesta de `/api/v1/ejecutar` añade `entrada_redactada` (§4.1) para que el historial guarde el documento **ya sin PII**. Se retira de la cabecera de la consola el texto de plataformas y modo. API `1.1.0`. |
 | 1.0.0 | Versión inicial: 4 asistentes con prompts versionados en Markdown, API FastAPI, modo dual `ollama` / `mock`, redacción de PII previa al modelo y consola web en el puerto 8002. |
@@ -26,7 +27,7 @@
 
 Los equipos de **Corporate & Investment Banking (CIB)** repiten a diario tareas de lectura y síntesis
 de documentos largos: *term sheets*, memorias para el Comité de Crédito, pliegos de licitación (RFP)
-y revisiones de código de los equipos de ingeniería. Son tareas donde un asistente de IA ahorra
+y el seguimiento trimestral de *covenants* financieros. Son tareas donde un asistente de IA ahorra
 horas, pero solo si se comporta de forma **predecible, trazable y segura**.
 
 Este proyecto es una **colección de 4 asistentes de IA especializados** diseñados con una
@@ -56,7 +57,8 @@ Cada asistente es una **plantilla lista para desplegar** en tres destinos sin re
   es una demostración de arquitectura, no de capacidad del modelo. Caso observado: con el term
   sheet de ejemplo, `llama3.2:3b` reproduce hallazgos del *few-shot* («sin suelo», «sin
   cross-default») aunque el documento sí los tiene, pese a la instrucción explícita de no copiarlo.
-  Por eso las capturas del README usan el modo `mock` y la revisión humana es obligatoria (G3).
+  Por eso la revisión humana es obligatoria (G3) y, en el analista de covenants, la aritmética no
+  se delega en el modelo (§4.4).
 
 ---
 
@@ -67,7 +69,7 @@ Cada asistente es una **plantilla lista para desplegar** en tres destinos sin re
 | `term-sheet-analyst` | `prompts/01_term_sheet_analyst.md` | Analista de Term Sheets | Lending · DCM | Term sheet de una financiación | Ficha estructurada: partes, facilidad, pricing, covenants, garantías, puntos de negociación |
 | `credit-committee-summarizer` | `prompts/02_credit_committee_summarizer.md` | Sintetizador para Comité de Crédito | Riesgos | Memoria o propuesta de crédito larga | Ficha ejecutiva de 1 página: tesis, fortalezas, riesgos y mitigantes, preguntas para el Comité |
 | `cib-rfp-responder` | `prompts/03_cib_rfp_responder.md` | Especialista en RFPs CIB | Transaction Banking · ESG | Pliego RFP / licitación corporativa | Esqueleto de propuesta con matriz de cumplimiento y huecos a completar |
-| `spec-first-tech-copilot` | `prompts/04_spec_first_tech_copilot.md` | Copiloto Spec-First & Code Review | Ingeniería | Código, diff de PR o requisito | Revisión con hallazgos por severidad o borrador de SPEC con trazabilidad de tests |
+| `financial-covenant-analyst` | `prompts/04_financial_covenant_analyst.md` | Analista de Ratios y Covenants | Riesgos · Seguimiento | Informe financiero (trimestral/anual) y covenants firmados | Ratios calculados, *headroom*, incumplimientos y alertas, y recomendaciones de seguimiento |
 
 ### 2.1 Detalle funcional
 
@@ -91,10 +93,23 @@ inventa capacidades ni precios del banco: los marca como `[A COMPLETAR]`. En ESG
 marcos reconocidos (p. ej. *Green Loan Principles*, *Sustainability-Linked Loan Principles*) y alerta
 de *greenwashing* si los KPIs no son medibles.
 
-**`spec-first-tech-copilot`.** Dos modos: (a) **code review** de un fragmento o PR con hallazgos
-clasificados `CRÍTICO` / `ALTO` / `MEDIO` / `BAJO`, comprobando Pydantic v2 (`model_config`,
-`field_validator`), trazabilidad de tests, fugas de PII en logs, secretos en código e inyección SQL;
-(b) **borrador de SPEC** a partir de un requisito, con tabla de trazabilidad requisito ↔ test.
+**`financial-covenant-analyst`.** Para el analista de Riesgos que hace el **seguimiento** de un
+préstamo corporativo vivo. A partir de un extracto de estados financieros (ventas, EBITDA, deuda
+financiera neta, gastos financieros, caja, fondos propios; idealmente LTM y con el periodo anterior)
+y de los **covenants firmados**:
+
+- calcula los ratios bancarios: `Deuda Financiera Neta / EBITDA`,
+  `Cobertura de intereses = EBITDA / Gastos Financieros Netos` y cualquier otro covenant de ratio
+  que aparezca (p. ej. `DFN / Fondos Propios`) o de importe mínimo/máximo (p. ej. caja mínima);
+- determina para cada covenant su **estado** (`INCUMPLIMIENTO`, `ALERTA` o `CUMPLE`) y su
+  **headroom** con las reglas de §4.4;
+- cuantifica la **holgura**: cuánto puede caer el EBITDA o subir la deuda antes de incumplir;
+- contrasta los cálculos con lo que **declara el cliente** (p. ej. «cumplimos holgadamente») y
+  señala discrepancias;
+- redacta **recomendaciones de seguimiento** (pedir el certificado de cumplimiento, revisar el
+  periodo de cura y el *equity cure*, valorar un *waiver*, aumentar la frecuencia de seguimiento,
+  escalar a Riesgos). No declara el vencimiento anticipado ni decide un *waiver*: eso corresponde a
+  la entidad y a su asesoría legal.
 
 ---
 
@@ -236,12 +251,68 @@ Antes de llamar al motor, la entrada pasa por `redactar_pii()`, que sustituye po
 La respuesta informa del recuento por tipo en `pii_redactada` (nunca de los valores). El texto
 original **no se registra en logs**.
 
+### 4.4 Cálculo determinista de covenants (`financial-covenant-analyst`)
+
+Un modelo de 3B no es fiable haciendo aritmética, y un ratio mal calculado en seguimiento de riesgos
+es un error grave. Por eso **los números los calcula el código** (`app/covenants.py`) y el modelo
+solo los interpreta.
+
+**Entrada que reconoce** (texto libre; líneas `Etiqueta: valor`):
+
+| Magnitud | Etiquetas reconocidas (sin distinguir mayúsculas ni tildes) |
+|---|---|
+| `ventas` | Ventas, Cifra de negocio, Ingresos |
+| `ebitda` | EBITDA |
+| `dfn` | Deuda Financiera Neta, DFN, Deuda Neta |
+| `gastos_financieros` | Gastos Financieros Netos, Gastos financieros, Intereses |
+| `caja` | Caja, Tesorería |
+| `fondos_propios` | Fondos Propios, Patrimonio Neto |
+
+- Importes en `M€` (`78,5 M€`) o en euros (`78.500.000 €`, se convierten a M€). Los importes
+  negativos conservan el signo (`EBITDA: -5,0 M€`). Un valor entre
+  paréntesis con «anterior» o una fecha (`(30/06/2026: 84,1 M€)`) es el **periodo anterior**.
+- **Covenants de ratio:** `<A> / <B> ≤ 4,00x` o `≥ 3,50x` (también `<=`, `>=`), donde `A` y `B` son
+  magnitudes de la tabla. **Covenants de importe:** `<magnitud> mínima ≥ 25 M€` / `máxima ≤ …`.
+
+**Reglas** (los valores se comparan sin redondear; se muestran con 2 decimales):
+
+| Tipo | Incumplimiento | Headroom |
+|---|---|---|
+| Máximo (`≤`) | `valor > límite` | `(límite − valor) / límite` |
+| Mínimo (`≥`) | `valor < límite` | `(valor − límite) / límite` |
+
+- **Estado:** `INCUMPLIMIENTO` si se incumple; si no, `ALERTA` si `headroom < 15 %` (estricto: un
+  15,00 % exacto es `CUMPLE`); si no, `CUMPLE`. Un valor exactamente igual al límite no incumple
+  (headroom 0 % → `ALERTA`).
+- **EBITDA ≤ 0** en un covenant de apalancamiento (`DFN / EBITDA`): el ratio no tiene sentido
+  económico y se trata como `INCUMPLIMIENTO` («no calculable: EBITDA ≤ 0»). Gastos financieros = 0 en
+  la cobertura de intereses: `CUMPLE` (cobertura ilimitada).
+- **Falta una magnitud:** estado `NO CALCULABLE` con la magnitud que falta; nunca se estima.
+- **Holgura:** para `DFN/EBITDA ≤ L`, caída máxima de EBITDA = `EBITDA − DFN/L` y deuda adicional
+  máxima = `L·EBITDA − DFN`; para `EBITDA/GF ≥ L`, caída máxima de EBITDA = `EBITDA − L·GF`.
+- **Tendencia:** si hay periodo anterior, se calcula también el ratio anterior.
+
+**Uso en cada modo:**
+- `mock`: la respuesta se construye con estos cálculos (determinista).
+- `ollama`: el mensaje `user` incluye, tras el documento, un bloque
+  `CÁLCULOS VERIFICADOS POR EL SISTEMA` con la tabla, y el prompt obliga a usarlos tal cual. La
+  respuesta del modelo se completa siempre con un **anexo** «Cálculos verificados por el sistema»
+  con la misma tabla, para que las cifras correctas estén visibles aunque el modelo se equivoque.
+- Si no se reconoce ningún covenant, no hay bloque ni anexo: el asistente indica qué datos faltan.
+
 ---
 
 ## 5. Consola web (`app/static/index.html`)
 
 Interfaz corporativa propia (Tailwind vía CDN, paleta azul marino `#0B1F3A`, azul `#1D5FA8` y ámbar
 `#F2A93B`). **Sin marcas ni logotipos de entidades reales.**
+
+- **Logomarca propia** (`app/static/logo.svg`): cuadrado azul con tres barras ascendentes y una
+  línea de tendencia ámbar. Es un diseño original del proyecto, no de ninguna entidad. Aparece en
+  la cabecera de la consola y como `x-logo` en el OpenAPI (ReDoc).
+- **Favicon:** `favicon.svg` (navegadores modernos), `GET /favicon.ico` (16–64 px) y
+  `apple-touch-icon.png`. Swagger (`/docs`) y ReDoc (`/redoc`) usan el mismo favicon. Los estáticos
+  se sirven en `/static`.
 
 - **Selector lateral** con los 4 asistentes, su icono y una insignia de categoría.
 - **«Ver / Copiar System Prompt»:** modal con el prompt exacto, botón de copiar al portapapeles y
@@ -287,7 +358,7 @@ Encima de la lista, visibles solo si hay historial. Filtran **en tiempo real y e
 - **Búsqueda de texto:** input con placeholder `Buscar en el historial...` y botón `×` para
   vaciarlo (también con `Esc`). Busca en la entrada (redactada), la respuesta generada y el nombre
   del asistente, sin distinguir mayúsculas ni tildes. Varias palabras → deben aparecer todas.
-- **Chips de asistente:** `Todos`, `Term Sheets`, `Comité`, `RFPs`, `Spec-First` (uno activo).
+- **Chips de asistente:** `Todos`, `Term Sheets`, `Comité`, `RFPs`, `Covenants` (uno activo).
 - **Chips de modo:** `Todos`, `ollama`, `mock` (uno activo; el modo es el que generó la respuesta).
 - **Contador:** `Historial (N)` sin filtros activos; `Historial (k de N)` con algún filtro.
 - **Sin coincidencias:** mensaje `No hay consultas que coincidan con el filtro` y la lista vacía.
@@ -319,6 +390,16 @@ Encima de la lista, visibles solo si hay historial. Filtran **en tiempo real y e
 | A10 | `ollama` disponible → usa la respuesta del modelo con el System Prompt correcto | `test_a10_modo_ollama_con_transporte_simulado` |
 | A11 | `GET /` sirve la consola (incluye el panel «Historial», su buscador, el mensaje sin coincidencias y «Limpiar historial») | `test_a11_consola_web` |
 | A12 | La respuesta incluye `entrada_redactada` sin PII (lo que guarda el historial) | `test_a12_entrada_redactada_para_historial` |
+| A13 | El asistente retirado `spec-first-tech-copilot` → 404 | `test_a13_copiloto_retirado_404` |
+| A14 | En `ollama`, el covenant analyst envía los cálculos verificados al modelo y añade el anexo a la respuesta | `test_a14_ollama_recibe_calculos_verificados` |
+| A15 | `GET /favicon.ico`, `/static/logo.svg` y `/docs` sirven la logomarca y el favicon; la consola los enlaza | `test_a15_logomarca_y_favicon` |
+| C1 | Extracción de magnitudes (M€ y euros, periodo anterior) y covenants del ejemplo | `test_c1_extraccion_magnitudes_y_covenants` |
+| C2 | Ratios exactos del ejemplo: DFN/EBITDA, cobertura de intereses y DFN/FP, con estado y headroom | `test_c2_ratios_y_estados_del_ejemplo` |
+| C3 | Umbral de alerta: headroom 15 % exacto → `CUMPLE`; justo por debajo → `ALERTA`; valor = límite → `ALERTA` | `test_c3_umbral_headroom_15` |
+| C4 | Incumplimiento de máximo y de mínimo | `test_c4_incumplimientos` |
+| C5 | EBITDA ≤ 0 → `INCUMPLIMIENTO`; gastos financieros 0 → `CUMPLE`; magnitud ausente → `NO CALCULABLE` | `test_c5_casos_borde` |
+| C6 | Holgura: caída máxima de EBITDA y deuda adicional | `test_c6_holgura` |
+| C7 | El mock del covenant analyst muestra incumplimiento, alerta y la discrepancia con lo declarado por el cliente | `test_c7_mock_covenants_contenido` |
 
 Los tests no necesitan red ni Ollama: el modo `ollama` se prueba con un transporte HTTPX simulado.
 
@@ -328,7 +409,8 @@ Los tests no necesitan red ni Ollama: el modo `ollama` se prueba con un transpor
 
 - `Dockerfile`: `python:3.11-slim`, usuario sin privilegios, `HEALTHCHECK` sobre `/health`, puerto `8002`.
 - `docker-compose.yml`: proyecto `cib-ai-assistants`, servicio `assistants-ui`, puerto `8002:8002`,
-  `extra_hosts: ["host.docker.internal:host-gateway"]`, `APP_MODE=${APP_MODE:-ollama}`.
+  `extra_hosts: ["host.docker.internal:host-gateway"]`, `APP_MODE=${APP_MODE:-ollama}` y
+  `OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2:3b}` (modo `ollama` por defecto).
 - Tests: `docker compose exec assistants-ui pytest -v`.
 - Capturas del README: `scripts/capturar_pantallas.py` con Playwright, en un entorno aparte
-  (no forma parte de `requirements.txt`).
+  (no forma parte de `requirements.txt`), con el servicio en modo `ollama`.

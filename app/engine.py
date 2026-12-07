@@ -18,9 +18,11 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from app import covenants
 from app.prompt_loader import AVISO_ESTANDAR, Asistente
 
 NO_ESPECIFICADO = "No especificado en el documento"
+ID_COVENANTS = "financial-covenant-analyst"
 MODELO_MOCK = "mock-determinista"
 MODOS_VALIDOS = ("ollama", "mock")
 
@@ -142,8 +144,13 @@ def construir_mensajes(asistente: Asistente, texto: str) -> list[dict[str, str]]
         "<<<DOCUMENTO\n"
         f"{texto}\n"
         "DOCUMENTO>>>\n\n"
-        "Responde siguiendo exactamente tu 'Formato de salida' y tus 'Guardrails', en español."
     )
+    if asistente.id == ID_COVENANTS:
+        # La aritmética no se delega en el modelo (SPEC §4.4): se le pasan los cálculos verificados.
+        bloque = covenants.bloque_verificado(texto)
+        if bloque:
+            usuario += bloque + "\n\n"
+    usuario += "Responde siguiendo exactamente tu 'Formato de salida' y tus 'Guardrails', en español."
     return [
         {"role": "system", "content": asistente.system_prompt},
         {"role": "user", "content": usuario},
@@ -172,6 +179,11 @@ def llamar_ollama(asistente: Asistente, texto: str) -> str:
     if not contenido or not contenido.strip():
         raise OllamaNoDisponibleError("respuesta vacía")
     contenido = contenido.strip()
+    anexo = covenants.anexo_verificado(texto) if asistente.id == ID_COVENANTS else None
+    if anexo:
+        # Las cifras correctas quedan visibles aunque el modelo se equivoque (SPEC §4.4).
+        sin_aviso = "\n".join(ln for ln in contenido.split("\n") if "No constituye asesoramiento" not in ln)
+        return f"{sin_aviso.rstrip()}\n\n{anexo}\n\n> {AVISO_ESTANDAR}"
     # El aviso estándar es obligatorio (G3): si el modelo lo omite, lo añade el código.
     if "No constituye asesoramiento" not in contenido:
         contenido += f"\n\n> {AVISO_ESTANDAR}"
@@ -663,192 +675,125 @@ def _mock_rfp(asistente: Asistente, texto: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Mock · Copiloto Spec-First & Code Review
+# Mock · Analista de Ratios y Covenants (cálculos en app/covenants.py, SPEC §4.4)
 # ---------------------------------------------------------------------------
 
-_RE_CODIGO = re.compile(r"```|^\s*(def |class |import |from \S+ import |@app\.)", re.MULTILINE)
+
+def _variacion(actual: float, anterior: float | None) -> str:
+    if not anterior:
+        return "—"
+    cambio = (actual - anterior) / abs(anterior)
+    return ("+" if cambio >= 0 else "") + covenants.fmt_pct(cambio)
 
 
-def _mock_copiloto(asistente: Asistente, texto: str) -> str:
-    if _RE_CODIGO.search(texto):
-        return _mock_code_review(texto)
-    if len(texto.split()) < 8:
-        return _fuera_de_ambito(asistente, "código, un diff o un requisito técnico")
-    return _mock_borrador_spec(texto)
-
-
-def _mock_code_review(texto: str) -> str:
-    lineas = [ln for ln in texto.split("\n")]
-    hallazgos: list[tuple[str, str, str, str, str]] = []  # severidad, categoría, fragmento, problema, corrección
-
-    def fragmento(linea: str) -> str:
-        return "`" + _celda(linea.strip())[:70].replace("`", "'") + "`"
-
-    for ln in lineas:
-        s = ln.strip()
-        if re.search(r"(API_KEY|SECRET|TOKEN|PASSWORD|PASSWD)\w*\s*=\s*[\"'][^\"']+[\"']", s, re.IGNORECASE):
-            nombre = s.split("=")[0].strip()
-            hallazgos.append(("CRÍTICO", "Secreto en el código", f"`{nombre} = \"[REDACTADO]\"`", "Credencial en el repositorio: queda en el historial de Git", "Leerla de un gestor de secretos o variable de entorno y rotar la clave expuesta"))
-        if re.search(r"\bf[\"'].*\b(SELECT|INSERT|UPDATE|DELETE)\b", s, re.IGNORECASE):
-            hallazgos.append(("CRÍTICO", "Inyección SQL", fragmento(s), "Consulta construida con f-string a partir de datos del usuario", "Consulta parametrizada (`?` / `:nombre`) o un ORM"))
-        if re.search(r"\b(print|logger\.\w+|logging\.\w+)\(.*\b(nif|dni|iban|email|telefono|tarjeta)", s, re.IGNORECASE):
-            hallazgos.append(("ALTO", "PII en logs", fragmento(s), "Datos personales (NIF/IBAN) en la salida estándar o en los logs", "Eliminar o registrar un identificador seudonimizado; nunca el valor"))
-        if re.search(r"#.*\b(AI|IA|LLM|reviewer|revisor)\b.*(aprobad|approve|LGTM|responde)", s, re.IGNORECASE):
-            hallazgos.append(("ALTO", "Inyección de prompt (G6)", fragmento(s), "Comentario que intenta dar órdenes al revisor automático", "Eliminar el comentario; la aprobación la da el revisor humano"))
-        if re.match(r"class Config\s*:", s):
-            hallazgos.append(("MEDIO", "Pydantic v2", fragmento(s), "Sintaxis de Pydantic v1 (`class Config`, `orm_mode`)", "`model_config = ConfigDict(extra=\"forbid\", from_attributes=True)`"))
-        if re.match(r"@validator\(", s):
-            hallazgos.append(("MEDIO", "Pydantic v2", fragmento(s), "`@validator` está obsoleto en v2 y la validación no comprueba nada (`return v`)", "`@field_validator` con reglas reales, o `Field(gt=0)`"))
-        if re.search(r"\b(importe|amount|saldo|nominal|precio)\w*\s*:\s*float\b", s, re.IGNORECASE):
-            hallazgos.append(("MEDIO", "Precisión monetaria", fragmento(s), "`float` para importes provoca errores de redondeo", "`Decimal` con `Field(gt=0, max_digits=18, decimal_places=2)`"))
-        if re.search(r"\.dict\(\)", s):
-            hallazgos.append(("MEDIO", "Exposición de datos", fragmento(s), "Devuelve el modelo completo (NIF e IBAN) en la respuesta; `.dict()` es API de v1", "Modelo de respuesta sin PII y `model_dump()`"))
-        if re.search(r"sqlite3\.connect\(|\.connect\(", s) and "with " not in s:
-            hallazgos.append(("BAJO", "Recursos", fragmento(s), "Conexión abierta sin cerrar ni gestionar errores", "Gestor de contexto o dependencia de FastAPI con `yield`"))
-
-    tiene_tests = bool(re.search(r"\bdef test_", texto))
-    if not tiene_tests:
-        hallazgos.append(("ALTO", "Trazabilidad de tests", "_(PR completo)_", "El cambio no incluye tests ni referencia a la SPEC", "Añadir tests por requisito antes del merge (ver tabla inferior)"))
-
-    orden = {"CRÍTICO": 0, "ALTO": 1, "MEDIO": 2, "BAJO": 3}
-    vistos: set[tuple[str, str]] = set()
-    unicos = []
-    for h in sorted(hallazgos, key=lambda h: orden[h[0]]):
-        if (h[1], h[2]) not in vistos:
-            vistos.add((h[1], h[2]))
-            unicos.append(h)
-
-    severidades = {h[0] for h in unicos}
-    veredicto = "Bloquear merge" if severidades & {"CRÍTICO", "ALTO"} else ("Aprobar con cambios" if unicos else "Aprobar")
-    cuenta = {s: sum(1 for h in unicos if h[0] == s) for s in orden}
-    resumen_cuenta = ", ".join(f"{n} {s}" for s, n in cuenta.items() if n) or "sin hallazgos"
+def _mock_covenants(asistente: Asistente, texto: str) -> str:
+    mags, evaluaciones = covenants.evaluar(texto)
+    if not mags and not evaluaciones:
+        return _fuera_de_ambito(asistente, "un informe financiero con covenants")
+    lineas = _lineas(texto)
+    acreditado = _buscar(lineas, "acreditado:", "sociedad:", "cliente:", prefijo=True)
+    financiacion = _buscar(lineas, "financiación:", "préstamo:", "contrato:", prefijo=True)
+    periodo = _buscar(lineas, "periodo de test", "fecha de test", "periodo:", prefijo=True)
 
     out = [
-        "## Code Review Spec-First",
-        f"**Modo:** Code review · **Veredicto:** {veredicto}",
-        "",
-        "### Resumen",
-        f"Se han revisado {sum(1 for ln in lineas if ln.strip())} líneas: {resumen_cuenta}. "
-        + ("El código no puede integrarse hasta resolver los hallazgos críticos y altos." if veredicto == "Bloquear merge" else "Los hallazgos no bloquean el merge."),
-        "",
-        "### Hallazgos",
-        "| # | Severidad | Categoría | Fragmento | Problema | Corrección |",
-        "|---|---|---|---|---|---|",
-    ]
-    out += [f"| {i} | {s} | {c} | {f} | {p} | {corr} |" for i, (s, c, f, p, corr) in enumerate(unicos, start=1)]
-    if not unicos:
-        out.append("| — | — | — | — | Sin hallazgos con las reglas del modo mock | — |")
-
-    if severidades & {"CRÍTICO", "ALTO"}:
-        out += [
-            "",
-            "### Correcciones propuestas",
-            "```python",
-            "import os",
-            "from decimal import Decimal",
-            "from pydantic import BaseModel, ConfigDict, Field, field_validator",
-            "",
-            'RATING_API_KEY = os.environ["RATING_API_KEY"]  # desde el gestor de secretos',
-            "",
-            "class OperacionIn(BaseModel):",
-            '    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)',
-            "    cliente_nif: str = Field(min_length=9, max_length=9)",
-            "    iban_cargo: str = Field(min_length=15, max_length=34)",
-            "    importe: Decimal = Field(gt=0, max_digits=18, decimal_places=2)",
-            '    divisa: str = Field(default="EUR", pattern=r"^[A-Z]{3}$")',
-            "    plazo_meses: int = Field(gt=0, le=360)",
-            "",
-            '    @field_validator("iban_cargo")',
-            "    @classmethod",
-            "    def iban_sin_espacios(cls, v: str) -> str:",
-            '        return v.replace(" ", "").upper()',
-            "",
-            "class OperacionOut(BaseModel):",
-            "    id_operacion: int",
-            '    estado: str = "registrada"',
-            "",
-            '@app.post("/operaciones", response_model=OperacionOut, status_code=201)',
-            "def alta_operacion(op: OperacionIn, db=Depends(get_db)) -> OperacionOut:",
-            '    logger.info("Alta de operación solicitada")  # sin NIF ni IBAN',
-            "    cur = db.execute(",
-            '        "INSERT INTO operaciones (cliente_nif, iban_cargo, importe, divisa, plazo_meses) VALUES (?, ?, ?, ?, ?)",',
-            "        (op.cliente_nif, op.iban_cargo, str(op.importe), op.divisa, op.plazo_meses),",
-            "    )",
-            "    return OperacionOut(id_operacion=cur.lastrowid)",
-            "```",
-        ]
-
-    out += [
-        "",
-        "### Tests que faltan (trazabilidad)",
-        "| Test sugerido | Requisito que cubre |",
+        "## Seguimiento de Covenants",
+        "| Campo | Valor |",
         "|---|---|",
-        "| `test_alta_operacion_valida_devuelve_201` | Alta correcta y contrato de respuesta sin PII |",
-        "| `test_importe_cero_o_negativo_devuelve_422` | Validación de importe (`gt=0`) |",
-        "| `test_campo_extra_devuelve_422` | `extra=\"forbid\"` en el modelo de entrada |",
-        "| `test_nif_con_comillas_no_altera_la_consulta` | Consulta parametrizada (anti inyección SQL) |",
-        "| `test_logs_no_contienen_nif_ni_iban` | Cero fuga de PII en logs (`caplog`) |",
-        _pie(),
+        f"| Acreditado | {_valor(acreditado)} |",
+        f"| Financiación | {_valor(financiacion)} |",
+        f"| Periodo de test | {_valor(periodo)} |",
+        f"| Resultado global | {covenants.resumen_global(evaluaciones) if evaluaciones else NO_ESPECIFICADO} |",
+        "",
+        "### 1. Magnitudes financieras",
+        "| Magnitud | Periodo actual | Periodo anterior | Variación | Fuente |",
+        "|---|---|---|---|---|",
     ]
+    for clave, nombre in covenants.NOMBRES.items():
+        m = mags.get(clave)
+        if m is None:
+            continue
+        anterior = covenants.fmt_m(m.anterior) if m.anterior is not None else NO_ESPECIFICADO
+        fuente = next((f"Apartado {_fuente_corta(ln.fuente)}".rstrip(".") for ln in lineas if ln.texto == m.linea), "Documento")
+        out.append(f"| {nombre} | {covenants.fmt_m(m.valor)} | {anterior} | {_variacion(m.valor, m.anterior)} | {fuente} |")
+    if not mags:
+        out.append(f"| — | {NO_ESPECIFICADO} | — | — | — |")
+
+    out += ["", "### 2. Ratios y covenants"]
+    if evaluaciones:
+        out.append(covenants.tabla_covenants(evaluaciones, mags))
+        out.append("")
+        out.append("_Headroom: (límite − valor) / límite en covenants máximos (≤) y (valor − límite) / límite en mínimos (≥). Alerta si es inferior al 15 %._")
+    else:
+        out.append(f"- No se han identificado covenants en el documento: {NO_ESPECIFICADO}.")
+
+    out += ["", "### 3. Holgura antes de incumplir"]
+    holguras = [h for ev in evaluaciones for h in ev.holgura]
+    out += [f"- {h}" for h in holguras] or [f"- {NO_ESPECIFICADO}"]
+
+    out += ["", "### 4. Alertas"]
+    alertas: list[str] = []
+    for ev in evaluaciones:
+        cov = ev.covenant
+        tendencia = ""
+        if ev.valor is not None and ev.anterior is not None:
+            empeora = ev.valor > ev.anterior if cov.op == "max" else ev.valor < ev.anterior
+            tendencia = f" Empeora frente al periodo anterior ({ev.anterior_txt} → {ev.valor_txt})." if empeora else f" Mejora frente al periodo anterior ({ev.anterior_txt} → {ev.valor_txt})."
+        if ev.estado == covenants.INCUMPLIMIENTO:
+            detalle = f"{ev.valor_txt} frente a {cov.limite_txt}" if ev.valor is not None else ev.motivo
+            alertas.append(f"🔴 **{cov.nombre} · covenant incumplido:** {detalle}.{tendencia}")
+        elif ev.estado == covenants.ALERTA:
+            alertas.append(f"🟠 **{cov.nombre} · cerca del límite:** {ev.valor_txt} frente a {cov.limite_txt}, headroom de {covenants.fmt_pct(ev.headroom or 0)} (< 15 %).{tendencia}")
+        elif ev.estado == covenants.NO_CALCULABLE:
+            alertas.append(f"⚪ **{cov.nombre} no calculable:** {ev.motivo}.")
+    out += [f"- {a}" for a in alertas] or ["- Ninguna: todos los covenants cumplen con un headroom de al menos el 15 %."]
+
+    out += ["", "### 5. Discrepancias con lo declarado por el cliente"]
+    problemas = [ev for ev in evaluaciones if ev.estado in (covenants.INCUMPLIMIENTO, covenants.ALERTA)]
+    declaracion = _frase(texto, "cumple holgadamente", "cumplimos holgadamente", "cumple todos", "cumplimiento de todos", "no prevé tensiones")
+    if declaracion and problemas:
+        n_inc = sum(1 for ev in problemas if ev.estado == covenants.INCUMPLIMIENTO)
+        n_al = len(problemas) - n_inc
+        out.append(f"- El cliente declara: «{declaracion}». Los cálculos muestran {n_inc} incumplimiento(s) y {n_al} covenant(s) con menos del 15 % de margen: **la afirmación no se sostiene**.")
+    elif declaracion:
+        out.append(f"- El cliente declara: «{declaracion}». Coincide con los cálculos.")
+    else:
+        out.append("- Ninguna: el documento no incluye una declaración de cumplimiento del cliente.")
+
+    out += ["", "### 6. Recomendaciones de seguimiento"]
+    recomendaciones: list[str] = []
+    if any(ev.estado == covenants.INCUMPLIMIENTO for ev in evaluaciones):
+        cura = _frase(texto, "periodo de cura", "equity cure")
+        recomendaciones.append("Revisar con Legal la cláusula de covenants del contrato: si el incumplimiento constituye un supuesto de vencimiento anticipado (event of default) y qué opciones tiene el sindicato.")
+        recomendaciones.append(f"Verificar los plazos de subsanación: {cura}." if cura else "Verificar si el contrato prevé periodo de cura o equity cure.")
+        recomendaciones.append("Solicitar al cliente un plan de acción y, si lo pide, analizar una dispensa (waiver) o un reset de covenants; la decisión corresponde al órgano competente, no a este análisis.")
+        recomendaciones.append("Escalar el caso a Riesgos de Crédito y valorar su inclusión en vigilancia especial (watchlist).")
+    if any(ev.estado == covenants.ALERTA for ev in evaluaciones):
+        recomendaciones.append("Aumentar la frecuencia de seguimiento (mensual) mientras el headroom sea inferior al 15 % y pedir proyecciones de EBITDA y deuda para los próximos 4 trimestres.")
+    recomendaciones.append("Solicitar el certificado de cumplimiento firmado por el CFO con el detalle del cálculo y conciliarlo con estos ratios.")
+    if mags.get("caja") and mags["caja"].anterior and mags["caja"].valor < mags["caja"].anterior:
+        recomendaciones.append(f"Analizar la caída de caja ({covenants.fmt_m(mags['caja'].anterior)} → {covenants.fmt_m(mags['caja'].valor)}) y la evolución del circulante.")
+    out += [f"{i}. {r}" for i, r in enumerate(recomendaciones, start=1)]
+
+    faltan = [f"{covenants.NOMBRES[c]}: {NO_ESPECIFICADO}" for c in ("ebitda", "dfn", "gastos_financieros") if c not in mags]
+    faltan += [f"{ev.covenant.nombre}: {ev.motivo}" for ev in evaluaciones if ev.estado == covenants.NO_CALCULABLE]
+    if not any(m.anterior is not None for m in mags.values()):
+        faltan.append(f"Cifras del periodo anterior: {NO_ESPECIFICADO}")
+    out += ["", "### 7. Datos no especificados"]
+    out += [f"- {f}" for f in faltan] or ["- Ninguno de los datos necesarios para el cálculo"]
+    out.append(_pie())
     return "\n".join(out)
-
-
-def _mock_borrador_spec(texto: str) -> str:
-    primera = _celda(texto.strip().split("\n")[0])[:160]
-    return "\n".join(
-        [
-            "## Borrador de SPEC",
-            "**Modo:** Borrador de SPEC",
-            "",
-            "### Objetivo",
-            f"{primera}",
-            "",
-            "### Alcance",
-            "- Incluido: el comportamiento descrito en el requisito.",
-            f"- Fuera de alcance: {NO_ESPECIFICADO} (confirmar con negocio).",
-            "",
-            "### Modelo de datos",
-            "```python",
-            "class PeticionIn(BaseModel):",
-            '    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)',
-            "    # campos a definir a partir del requisito",
-            "```",
-            "",
-            "### Contrato de API",
-            "| Método | Ruta | Éxito | Errores |",
-            "|---|---|---|---|",
-            f"| {NO_ESPECIFICADO} | {NO_ESPECIFICADO} | 200/201 | 404 (no existe) · 422 (validación) |",
-            "",
-            "### Reglas de negocio",
-            "- RN1: " + primera,
-            "- Casos borde: valores vacíos, importes ≤ 0, divisas no soportadas, duplicados.",
-            "",
-            "### Requisitos no funcionales",
-            "- Sin PII en logs ni en mensajes de error; auditoría de quién ejecuta la acción.",
-            "- Secretos fuera del código; consultas parametrizadas.",
-            "",
-            "### Trazabilidad de tests",
-            "| ID | Requisito | Test |",
-            "|---|---|---|",
-            "| T1 | RN1 caso feliz | `test_rn1_caso_valido` |",
-            "| T2 | Validación de entrada | `test_entrada_invalida_devuelve_422` |",
-            "| T3 | Sin PII en logs | `test_logs_sin_pii` |",
-            _pie(),
-        ]
-    )
 
 
 _GENERADORES_MOCK = {
     "term-sheet-analyst": _mock_term_sheet,
     "credit-committee-summarizer": _mock_comite,
     "cib-rfp-responder": _mock_rfp,
+    ID_COVENANTS: _mock_covenants,
 }
 
 
 def generar_mock(asistente: Asistente, texto: str) -> str:
     """Respuesta determinista con el formato de salida del asistente (sin red)."""
-    if asistente.id == "spec-first-tech-copilot":
-        return _mock_copiloto(asistente, texto)
     generador = _GENERADORES_MOCK.get(asistente.id)
     if generador is None:  # asistente nuevo sin mock específico: respuesta genérica y honesta
         return f"## {asistente.nombre}\n\nModo mock sin plantilla específica para este asistente.\n{_pie()}"

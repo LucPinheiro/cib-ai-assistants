@@ -26,7 +26,7 @@ CATALOGO: dict[str, str] = {
     "term-sheet-analyst": "01_term_sheet_analyst.md",
     "credit-committee-summarizer": "02_credit_committee_summarizer.md",
     "cib-rfp-responder": "03_cib_rfp_responder.md",
-    "spec-first-tech-copilot": "04_spec_first_tech_copilot.md",
+    "financial-covenant-analyst": "04_financial_covenant_analyst.md",
 }
 
 CLAVES_OBLIGATORIAS = ("id", "nombre", "version", "categoria", "descripcion", "conversation_starters")
